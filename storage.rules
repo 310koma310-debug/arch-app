@@ -1,0 +1,93 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // ========================================
+    // 共通関数
+    // ========================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId;
+    }
+
+
+    // ========================================
+    // 1. ポートフォリオ画像
+    // ========================================
+
+    match /portfolios/{userId}/{fileName} {
+
+      // ログイン中のARCH会員のみ閲覧可能
+      allow read: if isSignedIn();
+
+      // 本人のみアップロード可能
+      // 最大10MB
+      // JPEG・PNG・WebPのみ許可
+      allow create: if isOwner(userId)
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'image/(jpeg|png|webp)'
+        );
+
+      // 本人のみ上書き可能
+      allow update: if isOwner(userId)
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'image/(jpeg|png|webp)'
+        );
+
+      // 本人のみ削除可能
+      allow delete: if isOwner(userId);
+    }
+
+
+    // ========================================
+    // 2. プロフィール画像
+    // ========================================
+
+    match /profile-images/{userId}/{fileName} {
+
+      // ログイン中のARCH会員のみ閲覧可能
+      allow read: if isSignedIn();
+
+      // 本人のみアップロード可能
+      // 最大5MB
+      // JPEG・PNG・WebPのみ許可
+      allow create: if isOwner(userId)
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'image/(jpeg|png|webp)'
+        );
+
+      // 本人のみ上書き可能
+      allow update: if isOwner(userId)
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'image/(jpeg|png|webp)'
+        );
+
+      // 本人のみ削除可能
+      allow delete: if isOwner(userId);
+    }
+
+
+    // ========================================
+    // 3. その他
+    // ========================================
+
+    // 上記以外の保存先へのアクセスは禁止
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

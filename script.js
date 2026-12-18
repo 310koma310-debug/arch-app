@@ -8,7 +8,8 @@ import {
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
-  onAuthStateChanged
+  onAuthStateChanged,
+  signOut
 } from "firebase/auth";
 
 import {
@@ -17,11 +18,14 @@ import {
   doc,
   getDoc,
   getDocs,
+  deleteDoc,
   setDoc,
   updateDoc,
   query,
   where,
-  serverTimestamp
+  serverTimestamp,
+  runTransaction,
+  Timestamp
 } from "firebase/firestore";
 
 import {
@@ -30,7 +34,22 @@ import {
   getDownloadURL
 } from "firebase/storage";
 
-console.log("Firebase接続成功:", app.name);
+
+// ローカルにロゴ画像が無い場合も、ブランド名は読めるようにする。
+// public/images/arch-logo-new.png が存在する環境では元の画像をそのまま表示。
+document.querySelectorAll(".arch-logo, .auth-logo").forEach(img => {
+  const showWordmark = () => {
+    if (!img.isConnected) return;
+    const text = document.createElement("span");
+    text.className = "arch-logo-fallback";
+    text.textContent = "ARCH";
+    text.setAttribute("aria-label", "ARCH BSS COMMUNITY");
+    img.replaceWith(text);
+  };
+  img.addEventListener("error", showWordmark, { once: true });
+  if (img.complete && img.naturalWidth === 0) showWordmark();
+});
+
 
 // ========================================
 // 下部メニューの画面切り替え
@@ -63,35 +82,6 @@ navigationItems.forEach((navigationItem) => {
     window.scrollTo({
       top: 0,
       behavior: "smooth",
-    });
-  });
-});
-
-// ========================================
-// イベントの絞り込み
-// ========================================
-
-const filterButtons = document.querySelectorAll(".filter-button");
-const eventCards = document.querySelectorAll(".event-list-card");
-
-filterButtons.forEach((filterButton) => {
-  filterButton.addEventListener("click", () => {
-    const selectedFilter = filterButton.dataset.filter;
-
-    filterButtons.forEach((button) => {
-      button.classList.remove("active-filter");
-    });
-
-    filterButton.classList.add("active-filter");
-
-    eventCards.forEach((eventCard) => {
-      const eventStatus = eventCard.dataset.status;
-
-      const shouldShow =
-        selectedFilter === "all" ||
-        selectedFilter === eventStatus;
-
-      eventCard.hidden = !shouldShow;
     });
   });
 });
@@ -173,6 +163,7 @@ function getMemberCategory(profile) {
 
   const memberText = [
     ...tags,
+    ...(Array.isArray(profile.genres) ? profile.genres : []),
     profile.bio || ""
   ]
     .join(" ")
@@ -196,6 +187,7 @@ function getMemberCategory(profile) {
     memberText.includes("ヘア") ||
     memberText.includes("カラー") ||
     memberText.includes("ブリーチ") ||
+    memberText.includes("color") ||
     memberText.includes("hair")
   ) {
     return "hair";
@@ -219,16 +211,12 @@ function createMemberCard(profile) {
     profile.bio?.trim() ||
     "自己紹介文はまだ設定されていません。";
 
-  const tags = Array.isArray(profile.tags)
-    ? profile.tags
-        .map((tag) => String(tag).trim())
-        .filter((tag) => tag !== "")
-    : [];
+  const tags = [...new Set([
+    ...(Array.isArray(profile.tags) ? profile.tags : []),
+    ...(Array.isArray(profile.genres) ? profile.genres : [])
+  ].map(tag => String(tag).trim()).filter(Boolean))];
 
-  const role =
-    profile.role === "member"
-      ? "メンバー"
-      : "運営メンバー";
+  const role = "メンバー";
 
   const avatar =
     name.slice(-1) || "?";
@@ -374,9 +362,9 @@ detailButton.dataset.memberProfileImage =
     tags.join(",");
 
   detailButton.dataset.memberInstagram =
-  profile.isInstagramPublic === false
-    ? ""
-    : profile.instagram?.trim() || "";
+    profile.isInstagramPublic === true
+      ? profile.instagram?.trim() || ""
+      : "";
   return memberCard;
 }
 // Firestoreからメンバー一覧を読み込む
@@ -386,8 +374,14 @@ async function loadMembers() {
   }
 
   try {
-    const usersSnapshot =
-      await getDocs(collection(db, "users"));
+  
+const usersSnapshot = await getDocs(
+  query(
+    collection(db, "publicProfiles"),
+    where("isProfilePublic", "==", true)
+  )
+);
+
 if (homeMemberCount) {
   homeMemberCount.textContent =
     String(usersSnapshot.size);
@@ -427,10 +421,9 @@ if (homeMemberCount) {
 
     updateMemberList();
   } catch (error) {
-    console.error(
-      "メンバー一覧の読み込みに失敗しました:",
-      error
-    );
+    console.error("メンバー一覧の読み込みに失敗しました:", error);
+    if (memberCount) memberCount.textContent = "取得失敗";
+    if (homeMemberCount) homeMemberCount.textContent = "—";
   }
 }
 // 検索欄に文字を入力したとき
@@ -498,197 +491,281 @@ pageLinkButtons.forEach((button) => {
 });
 
 // ========================================
-// イベント詳細モーダル・参加機能
+// 公開イベント一覧・申込・詳細モーダル
 // ========================================
+// events/{eventId}:
+//   title, description, startAt, endAt, location, capacity (number),
+//   registrationStatus: "draft" | "open" | "closed",
+//   isPublished: boolean, applicationCount (number), imageUrl?, externalRegistrationUrl?
+// 登録データの認可と定員管理は必ずFirestore Rules側でも検証すること。
 
-const eventDetailButtons = document.querySelectorAll(
-  ".event-detail-button"
-);
-
+const eventList = document.getElementById("event-list");
+const homeNextEvent = document.getElementById("home-next-event");
+const homeEventCount = document.getElementById("home-event-count");
 const eventModal = document.getElementById("event-modal");
-const eventModalBackground = document.getElementById(
-  "event-modal-background"
-);
-const eventModalClose = document.getElementById(
-  "event-modal-close"
-);
+const eventModalBackground = document.getElementById("event-modal-background");
+const eventModalClose = document.getElementById("event-modal-close");
+const eventModalTitle = document.getElementById("event-modal-title");
+const eventModalDescription = document.getElementById("event-modal-description");
+const eventModalTime = document.getElementById("event-modal-time");
+const eventModalLocation = document.getElementById("event-modal-location");
+const eventModalPeople = document.getElementById("event-modal-people");
+const eventJoinButton = document.getElementById("event-join-button");
+const eventCache = new Map();
+let currentEventId = "";
+let currentEventData = null;
+let eventModalRequest = 0;
+let selectedEventFilter = "all";
+const filterButtons = document.querySelectorAll(".filter-button");
 
-const eventModalTitle = document.getElementById(
-  "event-modal-title"
-);
-const eventModalDescription = document.getElementById(
-  "event-modal-description"
-);
-const eventModalTime = document.getElementById(
-  "event-modal-time"
-);
-const eventModalLocation = document.getElementById(
-  "event-modal-location"
-);
-const eventModalPeople = document.getElementById(
-  "event-modal-people"
-);
-
-const eventJoinButton = document.getElementById(
-  "event-join-button"
-);
-
-const JOINED_EVENTS_STORAGE_KEY = "arch-joined-events";
-
-// 保存済みの参加イベントを読み込む
-function loadJoinedEvents() {
+function timestampDate(value) {
+  if (value?.toDate) return value.toDate();
+  if (value instanceof Date) return value;
+  if (typeof value === "string" || typeof value === "number") {
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) ? date : null;
+  }
+  return null;
+}
+function formatEventDate(value, options = {month: "long", day: "numeric"}) {
+  const date = timestampDate(value);
+  return date ? new Intl.DateTimeFormat("ja-JP", {timeZone:"Asia/Tokyo", ...options}).format(date) : "日時未定";
+}
+function formatEventPeriod(eventData) {
+  const from = timestampDate(eventData.startAt);
+  const until = timestampDate(eventData.endAt);
+  if (!from) return "日時未定";
+  const dateLabel = formatEventDate(from, {year:"numeric",month:"long",day:"numeric",weekday:"short"});
+  const clock = d => new Intl.DateTimeFormat("ja-JP", {timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",hour12:false}).format(d);
+  return dateLabel + " " + clock(from) + (until ? "〜" + clock(until) : "");
+}
+function setDataMessage(target, message) {
+  if (!target) return;
+  target.replaceChildren();
+  const p = document.createElement("p");
+  p.className = "data-message";
+  p.textContent = message;
+  target.append(p);
+}
+function eventIsOpen(eventData) {
+  const count = Number(eventData.applicationCount);
+  const capacity = Number(eventData.capacity);
+  return eventData.registrationStatus === "open" &&
+    Number.isInteger(capacity) && capacity > 0 &&
+    Number.isInteger(count) && count >= 0 && count < capacity;
+}
+function eventStatusText(eventData) {
+  if (eventData.registrationStatus === "draft") return "受付準備中";
+  if (eventData.registrationStatus === "closed") return "受付終了";
+  if (eventData.registrationStatus === "open") return eventIsOpen(eventData) ? "申込受付中" : "満員・受付停止中";
+  return "受付状況未設定";
+}
+function makeEventCard(eventId, data, compact=false) {
+  const card = document.createElement("article");
+  card.className = compact ? "event-card" : "event-list-card";
+  const imageWrap = document.createElement("div");
+  imageWrap.className = compact ? "event-image" : "event-list-image";
+  if (typeof data.imageUrl === "string" && /^https:\/\//i.test(data.imageUrl)) {
+    const img = document.createElement("img");
+    img.src = data.imageUrl;
+    img.alt = data.title || "イベント";
+    img.loading = "lazy";
+    img.className = "event-main-image";
+    imageWrap.append(img);
+  } else {
+    const icon = document.createElement("span");
+    icon.textContent = "✂";
+    imageWrap.append(icon);
+  }
+  const body = document.createElement("div");
+  body.className = compact ? "event-content" : "event-list-content";
+  const status = document.createElement("span");
+  status.className = "event-label";
+  status.textContent = eventStatusText(data);
+  const title = document.createElement(compact ? "h3" : "h2");
+  title.textContent = data.title || "イベント";
+  const info = document.createElement("p");
+  info.className = "event-summary";
+  info.textContent = `${formatEventPeriod(data)}　${data.location || "場所未定"}`;
+  const description = document.createElement("p");
+  description.textContent = data.description || "";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "event-detail-button";
+  button.dataset.eventId = eventId;
+  button.textContent = "イベントを見る ›";
+  body.append(status, title, info, description, button);
+  card.append(imageWrap,body);
+  return card;
+}
+function applyEventFilter() {
+  if (!eventList) return;
+  const now = Date.now();
+  const cards = eventList.querySelectorAll(".event-list-card");
+  let visible = 0;
+  cards.forEach(card => {
+    const data = eventCache.get(card.dataset.eventId);
+    const start = timestampDate(data?.startAt)?.getTime() ?? 0;
+    const finished = !!start && start < now;
+    const show = selectedEventFilter === "all" ||
+      (selectedEventFilter === "finished" ? finished : !finished);
+    card.hidden = !show;
+    if (show) visible++;
+  });
+  let empty = eventList.querySelector(".event-filter-empty");
+  if (!visible && cards.length) {
+    if (!empty) {empty=document.createElement("p"); empty.className="data-message event-filter-empty";eventList.append(empty);}
+    empty.textContent = "該当するイベントはありません。";
+  } else empty?.remove();
+}
+async function loadEvents() {
+  if (!eventList) return;
+  setDataMessage(eventList, "イベントを読み込み中...");
   try {
-    const savedEvents = localStorage.getItem(
-      JOINED_EVENTS_STORAGE_KEY
-    );
-
-    if (!savedEvents) {
-      return new Set();
+    // Queryの条件をRulesと一致させる（未公開イベントは一般会員に表示しない）。
+    const snapshot = await getDocs(query(collection(db,"events"),where("isPublished","==",true)));
+    const events = snapshot.docs.map(item=>({id:item.id,...item.data()}))
+      .sort((a,b)=>(timestampDate(a.startAt)?.getTime()??Infinity)-(timestampDate(b.startAt)?.getTime()??Infinity));
+    eventCache.clear();
+    eventList.replaceChildren();
+    events.forEach(event=>{eventCache.set(event.id,event);const card=makeEventCard(event.id,event);card.dataset.eventId=event.id;eventList.append(card);});
+    if (!events.length) setDataMessage(eventList,"現在公開中のイベントはありません。");
+    applyEventFilter();
+    if (homeEventCount) {
+      const now=new Date();
+      const year=now.getFullYear(),month=now.getMonth();
+      homeEventCount.textContent=String(events.filter(e=>{
+        const start=timestampDate(e.startAt);return start&&start.getFullYear()===year&&start.getMonth()===month;
+      }).length);
     }
-
-    const parsedEvents = JSON.parse(savedEvents);
-
-    if (!Array.isArray(parsedEvents)) {
-      return new Set();
+    if (homeNextEvent) {
+      homeNextEvent.replaceChildren();
+      const upcoming=events.find(e=>(timestampDate(e.startAt)?.getTime()??0)>=Date.now());
+      if (upcoming) homeNextEvent.append(makeEventCard(upcoming.id,upcoming,true));
+      else setDataMessage(homeNextEvent,"次回のイベントは準備中です。");
     }
-
-    return new Set(parsedEvents);
   } catch (error) {
-    console.error(
-      "参加イベントの読み込みに失敗しました。",
-      error
-    );
-
-    return new Set();
+    console.error("イベント一覧の取得に失敗しました:",error);
+    setDataMessage(eventList,"イベント情報を読み込めませんでした。");
+    if (homeNextEvent) setDataMessage(homeNextEvent,"イベント情報を読み込めませんでした。");
+    if (homeEventCount) homeEventCount.textContent="—";
   }
 }
-
-// 参加イベントを保存する
-function saveJoinedEvents() {
-  try {
-    const joinedEventTitles = [...joinedEvents];
-
-    localStorage.setItem(
-      JOINED_EVENTS_STORAGE_KEY,
-      JSON.stringify(joinedEventTitles)
-    );
-  } catch (error) {
-    console.error(
-      "参加イベントの保存に失敗しました。",
-      error
-    );
-  }
-}
-
-const joinedEvents = loadJoinedEvents();
-
-let currentEventTitle = "";
-
-// イベント詳細を開く
-function openEventModal(button) {
-  if (!eventModal) {
-    return;
-  }
-
-  currentEventTitle =
-    button.dataset.eventTitle ?? "イベント";
-
-  if (eventModalTitle) {
-    eventModalTitle.textContent = currentEventTitle;
-  }
-
-  if (eventModalDescription) {
-    eventModalDescription.textContent =
-      button.dataset.eventDescription ?? "";
-  }
-
-  if (eventModalTime) {
-    eventModalTime.textContent =
-      button.dataset.eventTime ?? "";
-  }
-
-  if (eventModalLocation) {
-    eventModalLocation.textContent =
-      button.dataset.eventLocation ?? "";
-  }
-
-  if (eventModalPeople) {
-    eventModalPeople.textContent =
-      button.dataset.eventPeople ?? "";
-  }
-
-  if (eventJoinButton) {
-    const isJoined = joinedEvents.has(currentEventTitle);
-
-    eventJoinButton.textContent = isJoined
-      ? "参加予定を取り消す"
-      : "このイベントに参加する";
-  }
-
-  eventModal.removeAttribute("hidden");
-  eventModal.style.display = "flex";
+filterButtons.forEach(button=>button.addEventListener("click",()=>{
+  selectedEventFilter=button.dataset.filter || "all";
+  filterButtons.forEach(item=>item.classList.toggle("active-filter",item===button));
+  applyEventFilter();
+}));
+async function openEventModal(eventId) {
+  if (!eventId || !eventModal) return;
+  const request=++eventModalRequest;
+  currentEventId=eventId;
+  currentEventData=null;
+  eventJoinButton.disabled=true;
+  eventJoinButton.textContent="申込状況を確認中...";
+  eventModal.hidden=false;
+  eventModal.style.display="flex";
   document.body.classList.add("modal-open");
-}
-
-// イベント詳細を閉じる
-function closeEventModal() {
-  if (!eventModal) {
-    return;
+  try {
+    const snap=await getDoc(doc(db,"events",eventId));
+    if (request!==eventModalRequest) return;
+    if (!snap.exists() || snap.data().isPublished!==true) throw new Error("イベントが公開されていません");
+    const event={id:eventId,...snap.data()};
+    currentEventData=event;
+    eventCache.set(eventId,event);
+    eventModalTitle.textContent=event.title || "イベント";
+    eventModalDescription.textContent=event.description || "";
+    eventModalTime.textContent="🕐 " + formatEventPeriod(event);
+    eventModalLocation.textContent="📍 " + (event.location || "場所未定");
+    eventModalPeople.textContent=`👥 ${Number(event.applicationCount)||0} / ${Number(event.capacity)||0} 人　${eventStatusText(event)}`;
+    if (event.externalRegistrationUrl) {
+      if (!/^https:\/\//i.test(event.externalRegistrationUrl)) throw new Error("申込先URLが無効です");
+      if (!eventIsOpen(event)) {
+        eventJoinButton.textContent=eventStatusText(event);
+        return;
+      }
+      eventJoinButton.disabled=false;
+      eventJoinButton.textContent="外部申込フォームへ ↗";
+      return;
+    }
+    const user=auth.currentUser;
+    if (!user) {eventJoinButton.textContent="ログインしてください";return;}
+    const application=await getDoc(doc(db,"users",user.uid,"eventApplications",eventId));
+    if (request!==eventModalRequest) return;
+    if (application.exists()) {
+      const status=application.data().status;
+      eventJoinButton.textContent=status==="confirmed"?"参加確定":status==="pending"?"申込済み（確認待ち）":status==="rejected"?"見送り":"申込状況を確認してください";
+    } else if (eventIsOpen(event)) {
+      eventJoinButton.textContent="このイベントに申し込む";
+      eventJoinButton.disabled=false;
+    } else eventJoinButton.textContent=eventStatusText(event);
+  } catch (error) {
+    console.error("イベント詳細の取得に失敗しました:",error);
+    if (request===eventModalRequest) {
+      eventModalTitle.textContent="イベント情報を確認できません";
+      eventJoinButton.textContent="現在申込できません";
+    }
   }
-
-  eventModal.setAttribute("hidden", "");
-  eventModal.style.display = "none";
+}
+function closeEventModal() {
+  if (!eventModal) return;
+  eventModalRequest++;
+  eventModal.hidden=true;
+  eventModal.style.display="none";
   document.body.classList.remove("modal-open");
 }
+function routeEventClick(event) {
+  const button=event.target.closest(".event-detail-button");
+  if (button?.dataset.eventId) openEventModal(button.dataset.eventId);
+}
+eventList?.addEventListener("click",routeEventClick);
+homeNextEvent?.addEventListener("click",routeEventClick);
+eventModalClose?.addEventListener("click",closeEventModal);
+eventModalBackground?.addEventListener("click",closeEventModal);
+document.addEventListener("keydown",event=>{if(event.key==="Escape"&&!eventModal?.hidden) closeEventModal();});
 
-// 「イベントを見る」を押したとき
-eventDetailButtons.forEach((button) => {
-  button.addEventListener("click", () => {
-    openEventModal(button);
+// クライアント側はトランザクションで競合を防ぐ。Firestore Rulesの認可は必須。
+async function submitEventApplication(user,eventId) {
+  if (!user || !eventId) throw new Error("申込に必要な情報がありません");
+  const eventRef=doc(db,"events",eventId);
+  const applicationRef=doc(db,"users",user.uid,"eventApplications",eventId);
+  return runTransaction(db,async transaction=>{
+    const eventSnap=await transaction.get(eventRef);
+    const appSnap=await transaction.get(applicationRef);
+    if (appSnap.exists()) return "existing";
+    if (!eventSnap.exists()) throw new Error("イベントが見つかりません");
+    const data=eventSnap.data();
+    if (data.isPublished!==true||!eventIsOpen(data)||!!data.externalRegistrationUrl) throw new Error("受付終了または満員です");
+    transaction.set(applicationRef,{
+      eventId,status:"pending",eventTitle:data.title||"イベント",createdAt:serverTimestamp()
+    });
+    transaction.update(eventRef,{applicationCount:Number(data.applicationCount)+1});
+    return "applied";
   });
-});
-
-// 参加・取り消し
-eventJoinButton?.addEventListener("click", () => {
-  if (!currentEventTitle) {
+}
+eventJoinButton?.addEventListener("click",async()=>{
+  const event=currentEventData;
+  const user=auth.currentUser;
+  if (!event||!currentEventId) return;
+  if (event.externalRegistrationUrl) {
+    if (/^https:\/\//i.test(event.externalRegistrationUrl)) window.open(event.externalRegistrationUrl,"_blank","noopener,noreferrer");
     return;
   }
-
-  if (joinedEvents.has(currentEventTitle)) {
-    joinedEvents.delete(currentEventTitle);
-  } else {
-    joinedEvents.add(currentEventTitle);
-  }
-
-  // 現在の参加状態をブラウザへ保存
-  saveJoinedEvents();
-
-  // ボタンの文字を更新
-  const isJoined = joinedEvents.has(currentEventTitle);
-
-  eventJoinButton.textContent = isJoined
-    ? "参加予定を取り消す"
-    : "このイベントに参加する";
-});
-
-// ×ボタン
-eventModalClose?.addEventListener("click", () => {
-  closeEventModal();
-});
-
-// 暗い背景
-eventModalBackground?.addEventListener("click", () => {
-  closeEventModal();
-});
-
-// Escキー
-document.addEventListener("keydown", (event) => {
-  if (
-    event.key === "Escape" &&
-    eventModal &&
-    !eventModal.hidden
-  ) {
-    closeEventModal();
+  if (!user) {alert("ログインしてください。");return;}
+  eventJoinButton.disabled=true;
+  eventJoinButton.textContent="申込処理中...";
+  try {
+    const result=await submitEventApplication(user,currentEventId);
+    if (result==="existing") {
+      const existing=await getDoc(doc(db,"users",user.uid,"eventApplications",currentEventId));
+      eventJoinButton.textContent=existing.data()?.status==="confirmed"?"参加確定":"申込済み（確認待ち）";
+    } else eventJoinButton.textContent="申込済み（確認待ち）";
+    await Promise.allSettled([loadMyEventApplications(user),loadEvents()]);
+  } catch (error) {
+    console.error("イベント申込エラー:",error);
+    eventJoinButton.textContent="申込できませんでした。再度確認してください";
+    // 状態が不明なら意図せず二重送信しないよう再取得を促す。
+    eventJoinButton.disabled=true;
   }
 });
 
@@ -943,9 +1020,8 @@ memberList?.addEventListener("click", (event) => {
     return;
   }
 
-  currentMemberName =
-    button.dataset.memberName ?? "";
-
+  currentMemberName = button.dataset.memberName ?? "";
+  currentMemberId = button.dataset.memberId ?? "";
   openMemberModal(button);
   updateConnectButton();
 });
@@ -980,127 +1056,351 @@ const memberConnectButton = document.getElementById(
   "member-connect-button"
 );
 
-const CONNECTED_MEMBERS_STORAGE_KEY =
-  "arch-connected-members";
-
 let currentMemberName = "";
+let currentMemberId = "";
 
-// 保存済みのメンバーを読み込む
-function loadConnectedMembers() {
-  try {
-    const savedMembers = localStorage.getItem(
-      CONNECTED_MEMBERS_STORAGE_KEY
+// Firebaseからつながり件数を取得する
+async function loadConnectionCount(user) {
+  const count =
+    document.getElementById(
+      "profile-connections-count"
     );
 
-    if (!savedMembers) {
-      return new Set();
-    }
-
-    const parsedMembers = JSON.parse(savedMembers);
-
-    if (!Array.isArray(parsedMembers)) {
-      return new Set();
-    }
-
-    return new Set(parsedMembers);
-  } catch (error) {
-    console.error(
-      "つながり情報の読み込みに失敗しました。",
-      error
-    );
-
-    return new Set();
-  }
-}
-
-// つながり情報を保存する
-function saveConnectedMembers() {
-  try {
-    localStorage.setItem(
-      CONNECTED_MEMBERS_STORAGE_KEY,
-      JSON.stringify([...connectedMembers])
-    );
-  } catch (error) {
-    console.error(
-      "つながり情報の保存に失敗しました。",
-      error
-    );
-  }
-}
-
-const connectedMembers = loadConnectedMembers();
-
-// ボタン表示を更新する
-function updateConnectButton() {
-  if (!memberConnectButton || !currentMemberName) {
+  if (!count) {
     return;
   }
 
-  const isConnected =
-    connectedMembers.has(currentMemberName);
+  if (!user) {
+    count.textContent = "0";
+    return;
+  }
 
-  memberConnectButton.textContent = isConnected
-    ? "つながりを解除する"
-    : "このメンバーとつながる";
+  try {
+    const snapshot = await getDocs(
+      collection(
+        db,
+        "users",
+        user.uid,
+        "connections"
+      )
+    );
+
+    count.textContent =
+      String(snapshot.size);
+  } catch (error) {
+    console.error(
+      "つながり件数の取得に失敗しました。",
+      error
+    );
+
+    count.textContent = "—";
+  }
 }
 
+// Firebaseから現在のつながり状態を確認する
+async function updateConnectButton() {
+  const user = auth.currentUser;
+
+  if (
+    !user ||
+    !memberConnectButton ||
+    !currentMemberId
+  ) {
+    return;
+  }
+
+  if (currentMemberId === user.uid) {
+    memberConnectButton.textContent =
+      "自分のプロフィール";
+
+    memberConnectButton.disabled = true;
+    return;
+  }
+
+  memberConnectButton.disabled = true;
+  memberConnectButton.textContent =
+    "つながり状態を確認中...";
+
+  try {
+    const connectionRef = doc(
+      db,
+      "users",
+      user.uid,
+      "connections",
+      currentMemberId
+    );
+
+    const connectionSnapshot =
+      await getDoc(connectionRef);
+
+    memberConnectButton.textContent =
+      connectionSnapshot.exists()
+        ? "つながりを解除する"
+        : "このメンバーとつながる";
+
+    memberConnectButton.disabled = false;
+
+  } catch (error) {
+    console.error(
+      "つながり状態の確認に失敗しました。",
+      error
+    );
+
+    memberConnectButton.textContent =
+      "つながり状態を確認できませんでした";
+
+    memberConnectButton.disabled = true;
+  }
+}
 
 
 // つながる・解除する
-memberConnectButton?.addEventListener("click", () => {
-  if (!currentMemberName) {
+memberConnectButton?.addEventListener(
+  "click",
+  async () => {
+    const user = auth.currentUser;
+
+    if (
+      !user ||
+      !currentMemberId ||
+      currentMemberId === user.uid
+    ) {
+      return;
+    }
+
+    memberConnectButton.disabled = true;
+
+    try {
+      const connectionRef = doc(
+        db,
+        "users",
+        user.uid,
+        "connections",
+        currentMemberId
+      );
+
+      const connectionSnapshot =
+        await getDoc(connectionRef);
+
+      if (connectionSnapshot.exists()) {
+        await deleteDoc(connectionRef);
+      } else {
+        await setDoc(connectionRef, {
+          targetUserId: currentMemberId,
+          createdAt: serverTimestamp()
+        });
+      }
+
+      await updateConnectButton();
+      await loadConnectionCount(user);
+
+    } catch (error) {
+      console.error(
+        "つながり情報の更新に失敗しました。",
+        error
+      );
+
+      memberConnectButton.textContent =
+        "更新に失敗しました";
+
+      memberConnectButton.disabled = false;
+    }
+  }
+);
+
+// ========================================
+// お知らせ一覧・詳細モーダル
+// ========================================
+
+const noticeList =
+  document.getElementById("notice-list") ||
+  document.querySelector("#notices-page .notice-card");
+
+const homeNoticeList =
+  document.getElementById("home-notice-list") ||
+  document.querySelector("#home-page .notice-card");
+
+const noticeCache = new Map();
+
+function makeNoticeButton(id, data) {
+  const button =
+    document.createElement("button");
+
+  button.type = "button";
+  button.className =
+    "notice-item notice-detail-button";
+  button.dataset.noticeId = id;
+
+  const icon =
+    document.createElement("span");
+  icon.className = "notice-icon";
+  icon.textContent = "✦";
+
+  const text =
+    document.createElement("span");
+  text.className = "notice-text";
+
+  const title =
+    document.createElement("strong");
+  title.textContent =
+    data.title || "お知らせ";
+
+  const date =
+    document.createElement("small");
+  date.textContent =
+    `${formatEventDate(
+      data.publishedAt || data.createdAt
+    )}・${data.category || "運営"}`;
+
+  text.append(title, date);
+
+  const arrow =
+    document.createElement("span");
+  arrow.textContent = "›";
+
+  button.append(icon, text, arrow);
+
+  return button;
+}
+
+async function loadNotices() {
+  if (!noticeList && !homeNoticeList) {
     return;
   }
 
-  if (connectedMembers.has(currentMemberName)) {
-    connectedMembers.delete(currentMemberName);
-  } else {
-    connectedMembers.add(currentMemberName);
+  try {
+    const snapshot = await getDocs(
+      query(
+        collection(db, "notices"),
+        where("isPublished", "==", true)
+      )
+    );
+
+    const data = snapshot.docs
+      .map((item) => ({
+        id: item.id,
+        ...item.data()
+      }))
+      .sort(
+        (a, b) =>
+          (
+            timestampDate(
+              b.publishedAt || b.createdAt
+            )?.getTime() ?? 0
+          ) -
+          (
+            timestampDate(
+              a.publishedAt || a.createdAt
+            )?.getTime() ?? 0
+          )
+      );
+
+    noticeCache.clear();
+
+    data.forEach((item) => {
+      noticeCache.set(item.id, item);
+    });
+
+    if (noticeList) {
+      noticeList.replaceChildren();
+
+      data.forEach((item) => {
+        noticeList.append(
+          makeNoticeButton(
+            item.id,
+            item
+          )
+        );
+      });
+
+      if (!data.length) {
+        setDataMessage(
+          noticeList,
+          "現在、お知らせはありません。"
+        );
+      }
+    }
+
+    if (homeNoticeList) {
+      homeNoticeList.replaceChildren();
+
+      data.slice(0, 3).forEach((item) => {
+        homeNoticeList.append(
+          makeNoticeButton(
+            item.id,
+            item
+          )
+        );
+      });
+
+      if (!data.length) {
+        setDataMessage(
+          homeNoticeList,
+          "現在、お知らせはありません。"
+        );
+      }
+    }
+  } catch (error) {
+    console.error(
+      "お知らせ読み込みエラー:",
+      error
+    );
+
+    if (noticeList) {
+      setDataMessage(
+        noticeList,
+        "お知らせを読み込めませんでした。"
+      );
+    }
+
+    if (homeNoticeList) {
+      setDataMessage(
+        homeNoticeList,
+        "お知らせを読み込めませんでした。"
+      );
+    }
   }
+}
 
-  saveConnectedMembers();
-  updateConnectButton();
-});
+const noticeModal =
+  document.getElementById(
+    "notice-modal"
+  );
 
-// ========================================
-// お知らせ詳細モーダル
-// ========================================
+const noticeModalBackground =
+  document.getElementById(
+    "notice-modal-background"
+  );
 
-const noticeDetailButtons = document.querySelectorAll(
-  ".notice-detail-button"
-);
+const noticeModalClose =
+  document.getElementById(
+    "notice-modal-close"
+  );
 
-const noticeModal = document.getElementById(
-  "notice-modal"
-);
+const noticeModalCloseButton =
+  document.getElementById(
+    "notice-modal-close-button"
+  );
 
-const noticeModalBackground = document.getElementById(
-  "notice-modal-background"
-);
+const noticeModalTitle =
+  document.getElementById(
+    "notice-modal-title"
+  );
 
-const noticeModalClose = document.getElementById(
-  "notice-modal-close"
-);
+const noticeModalDate =
+  document.getElementById(
+    "notice-modal-date"
+  );
 
-const noticeModalCloseButton = document.getElementById(
-  "notice-modal-close-button"
-);
+const noticeModalCategory =
+  document.getElementById(
+    "notice-modal-category"
+  );
 
-const noticeModalTitle = document.getElementById(
-  "notice-modal-title"
-);
-
-const noticeModalDate = document.getElementById(
-  "notice-modal-date"
-);
-
-const noticeModalCategory = document.getElementById(
-  "notice-modal-category"
-);
-
-const noticeModalBody = document.getElementById(
-  "notice-modal-body"
-);
+const noticeModalBody =
+  document.getElementById(
+    "notice-modal-body"
+  );
 
 // お知らせ詳細を開く
 function openNoticeModal(button) {
@@ -1108,19 +1408,18 @@ function openNoticeModal(button) {
     return;
   }
 
-  if (noticeModalTitle) {
-    noticeModalTitle.textContent =
-      button.dataset.noticeTitle ?? "お知らせ";
-  }
+  const notice=noticeCache.get(button.dataset.noticeId) || null;
+  if(!notice) return;
+  if (noticeModalTitle) noticeModalTitle.textContent=notice.title || "お知らせ";
 
   if (noticeModalDate) {
     noticeModalDate.textContent =
-      button.dataset.noticeDate ?? "";
+      formatEventDate(notice.publishedAt || notice.createdAt);
   }
 
   if (noticeModalCategory) {
     noticeModalCategory.textContent =
-      button.dataset.noticeCategory ?? "お知らせ";
+      notice.category || "お知らせ";
   }
 
   if (noticeModalBody) {
@@ -1129,8 +1428,7 @@ function openNoticeModal(button) {
     const bodyParagraph = document.createElement("p");
 
     bodyParagraph.textContent =
-      button.dataset.noticeBody ??
-      "お知らせの本文がありません。";
+      notice.body || "お知らせの本文がありません。";
 
     noticeModalBody.appendChild(bodyParagraph);
   }
@@ -1152,13 +1450,13 @@ function closeNoticeModal() {
 
   document.body.classList.remove("modal-open");
 }
-
-// お知らせを押したとき
-noticeDetailButtons.forEach((button) => {
-  button.addEventListener("click", () => {
-    openNoticeModal(button);
-  });
-});
+// 動的に追加されるお知らせカードでも反応するようイベント委譲する。
+function onNoticeListClick(event) {
+  const button=event.target.closest(".notice-detail-button");
+  if(button) openNoticeModal(button);
+}
+noticeList?.addEventListener("click",onNoticeListClick);
+homeNoticeList?.addEventListener("click",onNoticeListClick);
 
 // ×ボタンを押したとき
 noticeModalClose?.addEventListener("click", () => {
@@ -1284,9 +1582,8 @@ async function fetchMyArchActivities(user) {
   );
 
   return activitiesSnapshot.docs.map((activityDoc) => ({
-    id: activityDoc.id,
-    ...activityDoc.data()
-  }));
+    id: activityDoc.id, ...activityDoc.data()
+  })).sort((a,b)=>(timestampDate(b.createdAt)?.getTime()??0)-(timestampDate(a.createdAt)?.getTime()??0));
 } // ← この括弧でfetchMyArchActivitiesを終了する
 
 // MY ARCHの活動履歴を画面に表示
@@ -1301,11 +1598,7 @@ async function loadMyArchActivities(user) {
   try {
     const activities =
       await fetchMyArchActivities(user);
-console.log(
-  "MY ARCH 取得結果:",
-  activities.length,
-  activities
-);
+
     myArchActivityList.replaceChildren();
 
     // 活動履歴がない場合
@@ -1372,7 +1665,72 @@ console.log(
   }
 }
 
-  const profileAvatarInitial =
+// ========================================
+// MY EVENTS 申込イベント一覧
+// ========================================
+
+const myEventApplicationList =
+  document.getElementById(
+    "my-event-application-list"
+  );
+
+async function loadMyEventApplications(user) {
+  const list=document.getElementById("my-event-application-list");
+  const upcoming=document.getElementById("profile-upcoming-events");
+  if(!user||!list) return;
+  setDataMessage(list,"申込情報を読み込み中...");
+  if(upcoming)setDataMessage(upcoming,"申込情報を読み込み中...");
+  try {
+    const snapshot=await getDocs(collection(db,"users",user.uid,"eventApplications"));
+    const applications=await Promise.all(snapshot.docs.map(async applicationDoc=>{
+      const data=applicationDoc.data();
+      const eventId=data.eventId || applicationDoc.id;
+      let event=eventCache.get(eventId);
+      if(!event) {
+        try {
+          const eventSnapshot=await getDoc(doc(db,"events",eventId));
+          if(eventSnapshot.exists()) event={id:eventId,...eventSnapshot.data()};
+        } catch(error) {console.warn("関連イベントの取得に失敗:",eventId,error);}
+      }
+      return {id:eventId,application:data,event:event||null};
+    }));
+    const statusLabels={pending:"申込済み（確認待ち）",confirmed:"参加確定",rejected:"見送り",cancelled:"キャンセル済み",waitlisted:"キャンセル待ち"};
+    applications.sort((a,b)=>(timestampDate(b.event?.startAt||b.application.createdAt)?.getTime()??0)-(timestampDate(a.event?.startAt||a.application.createdAt)?.getTime()??0));
+    list.replaceChildren();
+    if(!applications.length)setDataMessage(list,"申し込んだイベントはまだありません。");
+    for(const item of applications) {
+      const card=document.createElement("article");card.className="my-arch-activity-card";
+      const content=document.createElement("div");content.className="my-arch-activity-content";
+      const title=document.createElement("h3");title.textContent=item.event?.title || item.application.eventTitle || "公開終了したイベント";
+      const status=document.createElement("p");status.className="my-arch-activity-type";status.textContent=statusLabels[item.application.status]||"申込状況を確認してください";
+      const date=document.createElement("p");date.className="my-arch-activity-date";
+      date.textContent=item.event ? formatEventPeriod(item.event) : "日時情報なし";
+      content.append(title,status,date);card.append(content);list.append(card);
+    }
+    if(upcoming) {
+      upcoming.replaceChildren();
+      const future=applications.filter(item=>item.application.status==="confirmed" && (timestampDate(item.event?.startAt)?.getTime()??0)>=Date.now())
+        .sort((a,b)=>timestampDate(a.event.startAt).getTime()-timestampDate(b.event.startAt).getTime());
+      if(!future.length) setDataMessage(upcoming,"参加予定のイベントはありません。");
+      else future.forEach(item=>{
+        const card=document.createElement("article");card.className="profile-event-card";
+        const details=document.createElement("div");details.className="profile-event-content";
+        const label=document.createElement("span");label.className="profile-event-label";label.textContent="参加確定";
+        const title=document.createElement("h3");title.textContent=item.event.title || "イベント";
+        const date=document.createElement("p");date.textContent=`${formatEventPeriod(item.event)}・${item.event.location||"場所未定"}`;
+        details.append(label,title,date);card.append(details);upcoming.append(card);
+      });
+    }
+    const count=document.getElementById("profile-events-count");
+    if(count)count.textContent=String(applications.filter(item=>item.application.status==="confirmed").length);
+  } catch(error){
+    console.error("MY EVENTSの読み込みエラー:",error);
+    setDataMessage(list,"申込情報を読み込めませんでした。");
+    if(upcoming)setDataMessage(upcoming,"申込情報を読み込めませんでした。");
+  }
+}
+
+const profileAvatarInitial =
   document.getElementById(
     "profile-avatar-initial"
   );
@@ -1617,10 +1975,6 @@ async function saveNotificationSetting(
       }
     );
 
-    console.log(
-      `${fieldName}を保存しました:`,
-      newSetting
-    );
   } catch (error) {
     console.error(
       `${fieldName}の保存に失敗しました:`,
@@ -1715,6 +2069,15 @@ appSettingsBackground?.addEventListener(
   "click",
   closeAppSettings
 );
+document.getElementById("logout-button")?.addEventListener("click",async()=>{
+  try {
+    await signOut(auth);
+    closeAppSettings();
+    resetAdminEventForm();
+    closeAdminEventModal();
+  }catch(error){console.error("ログアウトに失敗:",error);alert("ログアウトできませんでした。通信状態を確認してください。");}
+});
+
 profilePublicToggle?.addEventListener(
   "change",
   async () => {
@@ -1723,7 +2086,6 @@ profilePublicToggle?.addEventListener(
     if (!user) {
       profilePublicToggle.checked =
         !profilePublicToggle.checked;
-
       return;
     }
 
@@ -1733,86 +2095,82 @@ profilePublicToggle?.addEventListener(
     profilePublicToggle.disabled = true;
 
     try {
-      await setDoc(
-        doc(db, "users", user.uid),
-        {
-          isProfilePublic:
-            newPublicSetting,
-          updatedAt:
-            serverTimestamp()
-        },
-        {
-          merge: true
-        }
+      const userRef = doc(
+        db,
+        "users",
+        user.uid
       );
 
-      console.log(
-        "プロフィール公開設定を保存しました:",
-        newPublicSetting
+      const publicProfileRef = doc(
+        db,
+        "publicProfiles",
+        user.uid
       );
+
+      // 非公開にする場合は、先に公開データを削除
+      if (!newPublicSetting) {
+        await deleteDoc(publicProfileRef);
+      }
+
+      // 本人用プロフィールの公開設定を保存
+      await setDoc(
+        userRef,
+        {
+          isProfilePublic: newPublicSetting,
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+
+      // 公開する場合は、公開プロフィールを作成
+      if (newPublicSetting) {
+        const userSnapshot =
+          await getDoc(userRef);
+
+        if (userSnapshot.exists()) {
+          await syncPublicProfile(
+            user,
+            userSnapshot.data()
+          );
+        }
+      }
+
+      // メンバー一覧を更新
+      await loadMembers();
+
+
     } catch (error) {
       console.error(
-        "プロフィール公開設定の保存に失敗しました:",
+        "公開設定の変更エラー:",
         error
       );
 
-      // 保存に失敗したら元の状態へ戻す
-      profilePublicToggle.checked =
-        !newPublicSetting;
+      alert("公開設定を変更できませんでした。再読み込みして状態を確認してください。");
+      try { await loadUserProfile(user); } catch {}
+
     } finally {
       profilePublicToggle.disabled = false;
     }
   }
 );
 
-instagramPublicToggle?.addEventListener(
-  "change",
-  async () => {
-    const user = auth.currentUser;
 
-    if (!user) {
-      instagramPublicToggle.checked =
-        !instagramPublicToggle.checked;
-
-      return;
-    }
-
-    const newInstagramSetting =
-      instagramPublicToggle.checked;
-
-    instagramPublicToggle.disabled = true;
-
-    try {
-      await setDoc(
-        doc(db, "users", user.uid),
-        {
-          isInstagramPublic:
-            newInstagramSetting,
-          updatedAt:
-            serverTimestamp()
-        },
-        {
-          merge: true
-        }
-      );
-
-      console.log(
-        "Instagram公開設定を保存しました:",
-        newInstagramSetting
-      );
-    } catch (error) {
-      console.error(
-        "Instagram公開設定の保存に失敗しました:",
-        error
-      );
-
-      instagramPublicToggle.checked =
-        !newInstagramSetting;
-    } finally {
-      instagramPublicToggle.disabled = false;
-    }
-  }
-);
+instagramPublicToggle?.addEventListener("change",async()=>{
+  const user=auth.currentUser;
+  if(!user){instagramPublicToggle.checked=false;return;}
+  instagramPublicToggle.disabled=true;
+  try {
+    await setDoc(doc(db,"users",user.uid),{
+      isInstagramPublic:instagramPublicToggle.checked,updatedAt:serverTimestamp()
+    },{merge:true});
+    await loadUserProfile(user); // once: also syncs publicProfiles
+    await loadMembers();
+  }catch(error){
+    console.error("Instagram公開設定の保存に失敗:",error);
+    alert("公開設定を更新できませんでした。");
+    try{await loadUserProfile(user);}catch{}
+  }finally{instagramPublicToggle.disabled=false;}
+});
 
 const portfolioGrid =
   document.getElementById(
@@ -1822,7 +2180,12 @@ const portfolioAddButton =
   document.getElementById(
     "portfolio-add-button"
   );
+const portfolioViewAllButton =
+  document.getElementById(
+    "portfolio-view-all-button"
+  );
 
+let isPortfolioExpanded = false;
 const portfolioUploadModal =
   document.getElementById(
     "portfolio-upload-modal"
@@ -1842,10 +2205,7 @@ const portfolioUploadForm =
   document.getElementById(
     "portfolio-upload-form"
   );
-const portfolioImageButton =
-  document.getElementById(
-    "portfolio-image-button"
-  );
+
 const portfolioImage =
   document.getElementById(
     "portfolio-image"
@@ -1929,6 +2289,10 @@ async function loadUserPortfolios(user) {
 
     const portfoliosSnapshot =
       await getDocs(portfoliosQuery);
+    const count=document.getElementById("profile-portfolios-count");
+    if(count)count.textContent=String(portfoliosSnapshot.size);
+    const homeCount=document.getElementById("home-portfolio-count");
+    if(homeCount)homeCount.textContent=String(portfoliosSnapshot.size);
 
     const portfolios =
       portfoliosSnapshot.docs
@@ -1957,10 +2321,12 @@ async function loadUserPortfolios(user) {
         portfolioItem.remove();
       });
 
-    // 新しい順に3作品まで表示
-    portfolios
-      .slice(0, 3)
-      .forEach((portfolio) => {
+    const visiblePortfolios =
+  isPortfolioExpanded
+    ? portfolios
+    : portfolios.slice(0, 3);
+
+visiblePortfolios.forEach((portfolio) => {
         const portfolioItem =
           createPortfolioItem(
             portfolio
@@ -1978,6 +2344,25 @@ async function loadUserPortfolios(user) {
     );
   }
 }
+
+portfolioViewAllButton?.addEventListener(
+  "click",
+  async () => {
+    isPortfolioExpanded =
+      !isPortfolioExpanded;
+
+    portfolioViewAllButton.textContent =
+      isPortfolioExpanded
+        ? "最新3件に戻す"
+        : "すべて見る ›";
+
+    const user = auth.currentUser;
+
+    if (user) {
+      await loadUserPortfolios(user);
+    }
+  }
+);
 
   function openPortfolioUploadModal() {
   if (!portfolioUploadModal) {
@@ -2015,16 +2400,8 @@ portfolioUploadBackground?.addEventListener(
   "click",
   closePortfolioUploadModal
 );
-portfolioImageButton?.addEventListener(
-  "click",
-  () => {
-    if (!portfolioImage) {
-      return;
-    }
 
-    portfolioImage.click();
-  }
-);
+
 let portfolioPreviewUrl = "";
 
 portfolioImage?.addEventListener(
@@ -2111,7 +2488,7 @@ portfolioUploadForm?.addEventListener(
       return;
     }
 
-    if (!selectedFile.type.startsWith("image/")) {
+    if (!(["image/jpeg", "image/png", "image/webp"].includes(selectedFile.type))) {
       if (portfolioUploadMessage) {
         portfolioUploadMessage.textContent =
           "画像ファイルを選択してください。";
@@ -2223,6 +2600,7 @@ portfolioUploadForm?.addEventListener(
   }
 );
 
+// ログイン・新規登録フォーム
 let isSignUpMode = false;
 
 // エラーメッセージを表示する
@@ -2367,7 +2745,7 @@ authSwitchButton?.addEventListener("click", () => {
   updateAuthMode();
 });
 
-// ログイン・新規登録フォーム
+
 authForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
 
@@ -2439,15 +2817,16 @@ if (
       bio: "",
       tags: [],
       role: "member",
+      isProfilePublic: false,
+      isInstagramPublic: false,
+      noticeNotifications:false,
+      eventNotifications:false,
+      memberNotifications:false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     }
   );
 
-  console.log(
-    "プロフィールを保存しました:",
-    user.uid
-  );
 } else {
   await signInWithEmailAndPassword(
     auth,
@@ -2456,7 +2835,13 @@ if (
   );
 }
 
+    if(isSignUpMode) {
+      const user=auth.currentUser;
+      if(user) await loadUserProfile(user);
+    }
     authForm.reset();
+    isSignUpMode=false;
+    updateAuthMode();
   } catch (error) {
     console.error(
       "認証処理に失敗しました。",
@@ -2471,7 +2856,7 @@ if (
       authSubmitButton.disabled = false;
     }
 
-    updateAuthMode();
+    if(authSubmitButton) authSubmitButton.textContent=isSignUpMode ? "アカウントを作成する" : "ログイン";
   }
 });
 profileEditImageButton?.addEventListener(
@@ -2644,6 +3029,14 @@ profileEditButtons.forEach((button) => {
   );
 });
 
+// マイページ下部の「プロフィールを編集」メニューからも開く
+document
+  .getElementById("profile-edit-menu-button")
+  ?.addEventListener(
+    "click",
+    openProfileEditModal
+  );
+
 profileEditClose?.addEventListener(
   "click",
   closeProfileEditModal
@@ -2696,9 +3089,7 @@ const instagram =
     }
 if (
   selectedProfileImage &&
-  !selectedProfileImage.type.startsWith(
-    "image/"
-  )
+  !(["image/jpeg","image/png","image/webp"].includes(selectedProfileImage.type))
 ) {
   if (profileEditMessage) {
     profileEditMessage.textContent =
@@ -2779,7 +3170,6 @@ const selectedGenres = Array.from(
 
   bio: bio,
   instagram: instagram,
-  role: "member",
   updatedAt: serverTimestamp()
 };
 
@@ -2803,7 +3193,7 @@ await setDoc(
 );
 
       await loadUserProfile(user);
-
+      try { await loadMembers(); } catch (error) {console.warn("メンバー一覧を更新できませんでした:",error);}
       closeProfileEditModal();
     } catch (error) {
       console.error(
@@ -2818,6 +3208,56 @@ await setDoc(
     }
   }
 );
+
+// ========================================
+// 公開プロフィールをFirebaseに同期
+// ========================================
+
+async function syncPublicProfile(user, profile) {
+  if (!user || !profile) {
+    return;
+  }
+
+  const publicProfileRef = doc(
+    db,
+    "publicProfiles",
+    user.uid
+  );
+
+  // 公開を許可していない場合は公開データを削除
+  if (profile.isProfilePublic !== true) {
+    await deleteDoc(publicProfileRef);
+    return;
+  }
+
+  // Instagramも本人が公開を許可した場合だけ掲載
+  const instagramPublic =
+    profile.isInstagramPublic === true;
+
+  // 個人情報や運営権限を含めずに保存
+  await setDoc(publicProfileRef, {
+    uid: user.uid,
+    name: profile.name || "",
+    school: profile.school || "",
+    grade: profile.grade || "",
+    graduationYear: profile.graduationYear || "",
+    bio: profile.bio || "",
+    tags: Array.isArray(profile.tags)
+      ? profile.tags
+      : [],
+    genres: Array.isArray(profile.genres)
+      ? profile.genres
+      : [],
+    instagram: instagramPublic
+      ? profile.instagram || ""
+      : "",
+    profileImageUrl: profile.profileImageUrl || "",
+    isInstagramPublic: instagramPublic,
+    isProfilePublic: true,
+    updatedAt: serverTimestamp()
+  });
+}
+
 async function loadUserProfile(user) {
   if (!user) {
     return;
@@ -2841,28 +3281,37 @@ async function loadUserProfile(user) {
   }
 
   const profile = userSnapshot.data();
+  // 公開プロフィールを同期
+try {
+  await syncPublicProfile(user, profile);
+} catch (error) {
+  console.error(
+    "公開プロフィールの同期エラー:",
+    error
+  );
+}
 if (noticeNotificationToggle) {
   noticeNotificationToggle.checked =
-    profile.noticeNotifications !== false;
+    profile.noticeNotifications === true;
 }
 
 if (eventNotificationToggle) {
   eventNotificationToggle.checked =
-    profile.eventNotifications !== false;
+    profile.eventNotifications === true;
 }
 
 if (memberNotificationToggle) {
   memberNotificationToggle.checked =
-    profile.memberNotifications !== false;
+    profile.memberNotifications === true;
 }
   if (profilePublicToggle) {
-  profilePublicToggle.checked =
-    profile.isProfilePublic !== false;
+ profilePublicToggle.checked =
+  profile.isProfilePublic === true;
 }
 
 if (instagramPublicToggle) {
-  instagramPublicToggle.checked =
-    profile.isInstagramPublic !== false;
+ instagramPublicToggle.checked =
+  profile.isInstagramPublic === true;
 }
 
   if (profileDisplayName) {
@@ -2975,16 +3424,24 @@ if (
 }
 
   if (profileRole) {
-  profileRole.textContent =
-    profile.role === "member"
-      ? "メンバー"
-      : "運営メンバー";
+  profileRole.textContent = "メンバー"; // 運営表示はAuthクレーム確認後のみ
 }
 
 if (profileBio) {
   profileBio.textContent =
     profile.bio?.trim() ||
     "自己紹介文はまだ設定されていません。";
+}
+
+const profileTagsContainer=document.getElementById("profile-tags");
+if(profileTagsContainer){
+  profileTagsContainer.replaceChildren();
+  const values=[...(Array.isArray(profile.genres)?profile.genres:[]),
+    ...(Array.isArray(profile.tags)?profile.tags:[])];
+  [...new Set(values.filter(v=>typeof v==="string"&&v.trim()))].forEach(value=>{
+    const tag=document.createElement("span");tag.textContent=value;
+    profileTagsContainer.append(tag);
+  });
 }
 
 if (profileInstagramLink) {
@@ -2994,9 +3451,7 @@ if (profileInstagramLink) {
       .replace(/^@/, "")
       .replaceAll("/", "");
 
-  const shouldShowInstagram =
-    profile.isInstagramPublic !== false &&
-    instagram !== "";
+  const shouldShowInstagram = instagram !== "";
 
   if (shouldShowInstagram) {
     profileInstagramLink.href =
@@ -3009,43 +3464,182 @@ if (profileInstagramLink) {
   }
 }
 }
-onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    showArchApp();
 
-    try {
-      await loadUserProfile(user);
-      await loadMembers();
-      await loadUserPortfolios(user);
-      onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    showArchApp();
-
-    try {
-      await loadUserProfile(user);
-      await loadMembers();
-      await loadUserPortfolios(user);
-
-      // MY ARCHの活動履歴を読み込む
-      await loadMyArchActivities(user);
-
-    } catch (error) {
-      console.error(
-        "プロフィールの読み込みに失敗しました:",
-        error
-      );
+// ========================================
+// 運営イベント管理（表示はカスタムクレームで制御）
+// ========================================
+const adminEventOpen=document.getElementById("admin-event-open");
+const adminEventModal=document.getElementById("admin-event-modal");
+const adminEventForm=document.getElementById("admin-event-form");
+const adminEventList=document.getElementById("admin-event-list");
+const adminEventMessage=document.getElementById("admin-event-message");
+const adminEventSave=document.getElementById("admin-event-save");
+let isVerifiedAdmin=false;
+let managedEvents=new Map();
+function toAdminDateInput(value) {
+  const date=timestampDate(value);
+  if(!date)return "";
+  return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).format(date).replace(" ","T");
+}
+function jstDateFromLocalInput(value){
+  // datetime-local has no timezone: treat every entry as Japan Standard Time.
+  return value ? new Date(value+":00+09:00") : null;
+}
+function resetAdminEventForm(){
+  adminEventForm?.reset();
+  const id=document.getElementById("admin-event-id");if(id)id.value="";
+  if(adminEventMessage)adminEventMessage.textContent="";
+}
+async function configureAdminUI(user){
+  isVerifiedAdmin=false;
+  if(adminEventOpen)adminEventOpen.hidden=true;
+  try{
+    const claims=await user.getIdTokenResult();
+    if(auth.currentUser?.uid!==user.uid)return;
+    isVerifiedAdmin=claims.claims.admin===true;
+    if(adminEventOpen)adminEventOpen.hidden=!isVerifiedAdmin;
+    const label=document.getElementById("profile-role");
+    if(label&&isVerifiedAdmin)label.textContent="運営メンバー";
+  }catch(error){console.warn("運営権限を確認できませんでした:",error);}
+}
+async function loadAdminEvents(){
+  if(!isVerifiedAdmin||!adminEventList)return;
+  setDataMessage(adminEventList,"イベントを読み込み中...");
+  try{
+    const snapshot=await getDocs(collection(db,"events"));
+    managedEvents=new Map(snapshot.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
+    adminEventList.replaceChildren();
+    if(!snapshot.size)setDataMessage(adminEventList,"まだイベントが登録されていません。");
+    for(const item of managedEvents.values()){
+      const row=document.createElement("div");row.className="admin-event-row";
+      const label=document.createElement("span");label.textContent=`${item.title||"無題"} / ${formatEventDate(item.startAt)} / ${item.isPublished===true?"公開":"非公開"}`;
+      const edit=document.createElement("button");edit.type="button";edit.textContent="編集";
+      edit.addEventListener("click",()=>{
+        const val=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v??"";};
+        val("admin-event-id",item.id);val("admin-event-title",item.title);
+        val("admin-event-description",item.description);val("admin-event-start",toAdminDateInput(item.startAt));
+        val("admin-event-end",toAdminDateInput(item.endAt));val("admin-event-location",item.location);
+        val("admin-event-capacity",item.capacity);val("admin-event-image",item.imageUrl);
+        val("admin-event-external-url",item.externalRegistrationUrl);val("admin-event-registration",item.registrationStatus||"draft");
+        const check=document.getElementById("admin-event-published");if(check)check.checked=item.isPublished===true;
+        if(adminEventMessage)adminEventMessage.textContent="編集中："+(item.title||item.id);
+        adminEventForm.scrollIntoView({behavior:"smooth",block:"start"});
+      });
+      row.append(label,edit);adminEventList.append(row);
     }
-  } else {
-    showAuthScreen();
-  }
+  }catch(error){console.error("運営イベント取得エラー:",error);setDataMessage(adminEventList,"一覧を取得できませんでした。Firestoreルールを確認してください。");}
+}
+adminEventOpen?.addEventListener("click",async()=>{
+  if(!isVerifiedAdmin||!adminEventModal)return;
+  adminEventModal.hidden=false;
+  document.body.classList.add("modal-open");
+  await loadAdminEvents();
 });
-    } catch (error) {
-      console.error(
-        "プロフィールの読み込みに失敗しました:",
-        error
-      );
-    }
-  } else {
-    showAuthScreen();
+function closeAdminEventModal(){
+  if(!adminEventModal)return;
+  adminEventModal.hidden=true;
+  document.body.classList.remove("modal-open");
+}
+document.getElementById("admin-event-close")?.addEventListener("click",closeAdminEventModal);
+document.getElementById("admin-event-background")?.addEventListener("click",closeAdminEventModal);
+document.getElementById("admin-event-reset")?.addEventListener("click",resetAdminEventForm);
+adminEventForm?.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const user=auth.currentUser;
+  if(!user||!isVerifiedAdmin) return;
+  const get=id=>document.getElementById(id)?.value?.trim()||"";
+  const id=get("admin-event-id");
+  const title=get("admin-event-title"),description=get("admin-event-description"),location=get("admin-event-location");
+  const startAt=jstDateFromLocalInput(get("admin-event-start"));
+  const endAt=jstDateFromLocalInput(get("admin-event-end"));
+  const capacity=Number(get("admin-event-capacity"));
+  const imageUrl=get("admin-event-image"),externalRegistrationUrl=get("admin-event-external-url");
+  const validUrl = (url) =>
+  !url || /^https:\/\//i.test(url);
+
+let validationError = "";
+
+if (!title) {
+  validationError = "イベント名を入力してください。";
+} else if (!description) {
+  validationError = "説明を入力してください。";
+} else if (!location) {
+  validationError = "開催場所を入力してください。";
+} else if (
+  !startAt ||
+  !Number.isFinite(startAt.getTime())
+) {
+  validationError = "開催日時を正しく入力してください。";
+} else if (
+  !endAt ||
+  !Number.isFinite(endAt.getTime())
+) {
+  validationError = "終了日時を正しく入力してください。";
+} else if (endAt <= startAt) {
+  validationError =
+    "終了日時は開催日時より後にしてください。";
+} else if (
+  !Number.isInteger(capacity) ||
+  capacity < 1 ||
+  capacity > 10000
+) {
+  validationError =
+    "定員は1〜10000人の整数で入力してください。";
+} else if (!validUrl(imageUrl)) {
+  validationError =
+    "画像URLは https:// から始まるURLにしてください。";
+} else if (!validUrl(externalRegistrationUrl)) {
+  validationError =
+    "外部申込URLは https:// から始まるURLにしてください。";
+}
+
+if (validationError) {
+  if (adminEventMessage) {
+    adminEventMessage.textContent =
+      validationError;
   }
+
+  return;
+}
+  const old=id?managedEvents.get(id):null;
+  if(old&&capacity<(Number(old.applicationCount)||0)){
+    if(adminEventMessage)adminEventMessage.textContent="現在の申込数より少ない定員には変更できません。";
+    return;
+  }
+  const record={
+    title,description,location,capacity,imageUrl,externalRegistrationUrl,
+    startAt:Timestamp.fromDate(startAt),endAt:Timestamp.fromDate(endAt),
+    registrationStatus:get("admin-event-registration"),
+    isPublished:document.getElementById("admin-event-published")?.checked===true,
+    updatedAt:serverTimestamp()
+  };
+  if(adminEventSave)adminEventSave.disabled=true;
+  if(adminEventMessage)adminEventMessage.textContent="保存中...";
+  try{
+    if(id)await updateDoc(doc(db,"events",id),record);
+    else await addDoc(collection(db,"events"),{...record,applicationCount:0,createdBy:user.uid,createdAt:serverTimestamp()});
+    if(adminEventMessage)adminEventMessage.textContent="保存しました。";
+    resetAdminEventForm();
+    await Promise.allSettled([loadAdminEvents(),loadEvents()]);
+  }catch(error){console.error("イベント保存失敗:",error);if(adminEventMessage)adminEventMessage.textContent="保存できませんでした。権限とFirestoreルールを確認してください。";}
+  finally{if(adminEventSave)adminEventSave.disabled=false;}
+});
+
+onAuthStateChanged(auth, async user=>{
+  if(!user){
+    eventCache.clear();noticeCache.clear();
+    const connectionCount=document.getElementById("profile-connections-count");
+    if(connectionCount)connectionCount.textContent="0";
+    const adminOpen=document.getElementById("admin-event-open");
+    if(adminOpen)adminOpen.hidden=true;
+    showAuthScreen();
+    return;
+  }
+  showArchApp();
+  await Promise.allSettled([
+    loadUserProfile(user),loadMembers(),loadUserPortfolios(user),
+    loadMyArchActivities(user),loadMyEventApplications(user),loadEvents(),loadNotices(),
+    loadConnectionCount(user)
+  ]);
+  if(auth.currentUser?.uid===user.uid) await configureAdminUI(user);
 });

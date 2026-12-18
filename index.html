@@ -11,6 +11,10 @@
     <title>ARCH BSS COMMUNITY</title>
 
     <link rel="stylesheet" href="style.css" />
+  <link
+  href="https://fonts.googleapis.com/css2?family=Allura&display=swap"
+  rel="stylesheet"
+>
   </head>
 
  <body>
@@ -96,7 +100,7 @@
   </label>
 </div>
 
-<p class="auth-message" id="auth-message"></p>
+<p class="auth-message" id="auth-message" role="alert" aria-live="polite"></p>
       
 
         <button
@@ -118,7 +122,7 @@
     </div>
   </section>
 
-  <div class="app" id="app">
+  <div class="app" id="app" hidden>
       <!-- ホーム画面 -->
 <main
   class="main-content page active-page"
@@ -228,76 +232,13 @@
     </div>
   </section>
 
-  <!-- 次回イベント -->
-  <section class="section">
+  <!-- 次回イベント: Firestore events から表示 -->
+  <section class="section" aria-labelledby="home-next-event-heading">
     <div class="section-heading">
-      <h2>次回のイベント</h2>
-
-      <button
-        type="button"
-        class="text-button page-link"
-        data-target-page="events-page"
-      >
-        すべて見る ›
-      </button>
+      <h2 id="home-next-event-heading">次回のイベント</h2>
+      <button type="button" class="text-button page-link" data-target-page="events-page">すべて見る ›</button>
     </div>
-
-    <article class="event-card">
-  <div class="event-image">
-    <img
-      src="/images/fifthsatueikai/main.png"
-      alt="8月24日 fifth撮影会見学"
-      class="event-main-image"
-    >
-  </div>
-
-  <div class="event-content">
-    <span class="event-label">
-      申込受付中
-    </span>
-
-    <h3>fifth撮影会見学</h3>
-
-    <p class="icon-text">
-      <span class="inline-icon">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <use href="#icon-calendar"></use>
-        </svg>
-      </span>
-
-      <span>8月24日</span>
-    </p>
-
-    <p class="icon-text">
-      <span class="inline-icon">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <use href="#icon-camera"></use>
-        </svg>
-      </span>
-
-      <span>撮影会見学イベント</span>
-    </p>
-
-    <p class="icon-text">
-      <span class="inline-icon">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <use href="#icon-users"></use>
-        </svg>
-      </span>
-
-      <span>美容学生向け</span>
-    </p>
-
-    <a
-      href="https://docs.google.com/forms/d/e/1FAIpQLSdwLGnaYICHnFlUigCWMcrzIAMTsurbRsJaA8rYVRc0bu-t0g/viewform"
-      target="_blank"
-      rel="noopener noreferrer"
-      class="main-button"
-    >
-      詳細・申込はこちら ›
-    </a>
-  </div>
-</article>
+    <div id="home-next-event" aria-live="polite"><p class="data-message">イベントを読み込み中...</p></div>
   </section>
 
   <!-- お知らせ -->
@@ -314,81 +255,8 @@
 </button>
     </div>
 
-    <div class="notice-card">
-      <button
-  type="button"
-  class="notice-item notice-detail-button"
-  data-notice-title="年末撮影会の参加者を募集中！"
-  data-notice-date="12月8日"
-  data-notice-category="イベント"
-  data-notice-body="12月に開催する作品撮り交流会の参加メンバーを募集しています。ヘア、メイク、モデルなど、得意な分野で参加できます。参加を希望する方はイベントページからお申し込みください。"
->
-        <span class="notice-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <use href="#icon-megaphone"></use>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            年末撮影会の参加者を募集中！
-          </strong>
-
-          <small>12月8日</small>
-        </span>
-
-        <span>›</span>
-      </button>
-
-      <button
-  type="button"
-  class="notice-item notice-detail-button"
-  data-notice-title="1月の定例ミーティングについて"
-  data-notice-date="12月5日"
-  data-notice-category="コミュニティ"
-  data-notice-body="1月の定例ミーティングでは、今後のイベント予定とARCHの活動方針を共有します。初参加のメンバーも歓迎しています。詳しい時間と会場は後日お知らせします。"
->
-        <span class="notice-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <use href="#icon-calendar"></use>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            1月の定例ミーティングについて
-          </strong>
-
-          <small>12月5日</small>
-        </span>
-
-        <span>›</span>
-      </button>
-
-      <button
-  type="button"
-  class="notice-item notice-detail-button"
-  data-notice-title="サロン見学ツアーのお知らせ"
-  data-notice-date="12月3日"
-  data-notice-category="イベント"
-  data-notice-body="表参道の人気サロンを訪問する見学ツアーを開催します。現役美容師の仕事や就職活動について、直接話を聞けるイベントです。定員に達し次第、受付を終了します。"
->
-        <span class="notice-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <use href="#icon-gift"></use>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            サロン見学ツアーのお知らせ
-          </strong>
-
-          <small>12月3日</small>
-        </span>
-
-        <span>›</span>
-      </button>
+    <div class="notice-card" id="home-notice-list" aria-live="polite">
+      <p class="data-message">お知らせを読み込み中...</p>
     </div>
   </section>
 
@@ -406,7 +274,7 @@
           </svg>
         </span>
 
-        <strong id="home-member-count">0</strong>
+        <strong id="home-member-count">—</strong>
         <p>メンバー数</p>
       </article>
 
@@ -417,7 +285,7 @@
           </svg>
         </span>
 
-        <strong>12</strong>
+        <strong id="home-event-count">—</strong>
         <p>今月のイベント</p>
       </article>
 
@@ -428,8 +296,8 @@
           </svg>
         </span>
 
-        <strong>230</strong>
-        <p>投稿数</p>
+        <strong id="home-portfolio-count">—</strong>
+        <p>自分の作品投稿</p>
       </article>
 
       <article class="stat-card">
@@ -439,8 +307,8 @@
           </svg>
         </span>
 
-        <strong>8</strong>
-        <p>運営メンバー</p>
+        <strong>—</strong>
+        <p>運営メンバー（集計準備中）</p>
       </article>
     </div>
   </section>
@@ -476,7 +344,7 @@
             class="filter-button"
             data-filter="upcoming"
           >
-            参加予定
+            開催予定
           </button>
 
           <button
@@ -488,192 +356,9 @@
           </button>
         </section>
 
-        <!-- イベント一覧 -->
-        <section class="event-list">
-          <!-- fifth撮影会見学 -->
-<article
-  class="event-list-card"
-  data-status="upcoming"
->
-  <div class="event-list-image">
-    <span>📷</span>
-    <p>撮影会見学</p>
-  </div>
-
-  <div class="event-list-content">
-    <div class="event-list-top">
-      <span class="event-label">
-        募集中
-      </span>
-
-      <span class="event-list-date">
-        8月24日
-      </span>
-    </div>
-
-    <h2>fifth撮影会見学</h2>
-
-    <p class="event-list-description">
-      美容学生向けの撮影会見学イベントです。
-      詳細をご確認のうえ、申込フォームからお申し込みください。
-    </p>
-
-    <div class="event-list-information">
-      <p>📅 8月24日</p>
-      <p>📷 撮影会見学イベント</p>
-      <p>👥 美容学生向け</p>
-    </div>
-
-    <a
-      href="https://docs.google.com/forms/d/e/1FAIpQLSdwLGnaYICHnFlUigCWMcrzIAMTsurbRsJaA8rYVRc0bu-t0g/viewform"
-      target="_blank"
-      rel="noopener noreferrer"
-      class="event-detail-button"
-    >
-      詳細・申込はこちら
-      <span>›</span>
-    </a>
-  </div>
-</article>
-          <!-- 作品撮り交流会 -->
-          <article
-            class="event-list-card"
-            data-status="upcoming"
-          >
-            <div class="event-list-image">
-              <span>📷</span>
-              <p>作品撮り</p>
-            </div>
-
-            <div class="event-list-content">
-              <div class="event-list-top">
-                <span class="event-label">募集中</span>
-
-                <span class="event-list-date">
-                  12月20日
-                </span>
-              </div>
-
-              <h2>作品撮り交流会</h2>
-
-              <p class="event-list-description">
-                美容学生同士でチームを組み、作品撮りを行う交流イベントです。
-              </p>
-
-              <div class="event-list-information">
-                <p>🕐 13:00〜17:00</p>
-                <p>📍 東京都渋谷区神宮前</p>
-                <p>👥 23人が参加予定</p>
-              </div>
-
-             <button
-  type="button"
-  class="event-detail-button"
-  data-event-title="作品撮り交流会"
-  data-event-description="美容学生同士でチームを組み、作品撮りを行う交流イベントです。"
-  data-event-time="🕐 13:00〜17:00"
-  data-event-location="📍 東京都渋谷区神宮前"
-  data-event-people="👥 23人が参加予定"
->
-  イベントを見る
-  <span>›</span>
-</button>
-            </div>
-          </article>
-
-          <!-- サロン見学ツアー -->
-          <article
-            class="event-list-card"
-            data-status="upcoming"
-          >
-            <div class="event-list-image salon-event">
-              <span>✂️</span>
-              <p>サロン見学</p>
-            </div>
-
-            <div class="event-list-content">
-              <div class="event-list-top">
-                <span class="event-label">募集中</span>
-
-                <span class="event-list-date">
-                  1月15日
-                </span>
-              </div>
-
-              <h2>人気サロン見学ツアー</h2>
-
-              <p class="event-list-description">
-                実際のサロンを訪問し、仕事や就職について話を聞けるイベントです。
-              </p>
-
-              <div class="event-list-information">
-                <p>🕐 11:00〜14:00</p>
-                <p>📍 東京都表参道</p>
-                <p>👥 定員20人</p>
-              </div>
-
-              <button
-  type="button"
-  class="event-detail-button"
-  data-event-title="人気サロン見学ツアー"
-  data-event-description="実際のサロンを訪問し、仕事や就職について話を聞けるイベントです。"
-  data-event-time="🕐 11:00〜14:00"
-  data-event-location="📍 東京都表参道"
-  data-event-people="👥 定員20人"
->
-  イベントを見る
-  <span>›</span>
-</button>
-            </div>
-          </article>
-
-          <!-- 新年交流ミーティング -->
-          <article
-            class="event-list-card"
-            data-status="finished"
-          >
-            <div class="event-list-image meeting-event">
-              <span>☕</span>
-              <p>交流会</p>
-            </div>
-
-            <div class="event-list-content">
-              <div class="event-list-top">
-                <span class="event-label closed-label">
-                  受付終了
-                </span>
-
-                <span class="event-list-date">
-                  1月8日
-                </span>
-              </div>
-
-              <h2>新年交流ミーティング</h2>
-
-              <p class="event-list-description">
-                今年の活動内容を共有しながら、メンバー同士で交流します。
-              </p>
-
-              <div class="event-list-information">
-                <p>🕐 18:00〜20:00</p>
-                <p>📍 東京都新宿区</p>
-                <p>👥 30人参加</p>
-              </div>
-
-              <button
-  type="button"
-  class="event-detail-button"
-  data-event-title="新年交流ミーティング"
-  data-event-description="今年の活動内容を共有しながら、メンバー同士で交流します。"
-  data-event-time="🕐 18:00〜20:00"
-  data-event-location="📍 東京都新宿区"
-  data-event-people="👥 30人参加"
->
-  イベントを見る
-  <span>›</span>
-</button>
-            </div>
-          </article>
+        <!-- イベント一覧：公開済みイベントをFirestoreから生成 -->
+        <section class="event-list" id="event-list" aria-live="polite">
+          <p class="data-message">イベントを読み込み中...</p>
         </section>
       </main>
 <!-- お知らせ一覧画面 -->
@@ -699,143 +384,10 @@
     </button>
   </header>
 
-  <!-- お知らせ一覧 -->
+  <!-- お知らせ一覧：公開済みのお知らせをFirestoreから生成 -->
   <section class="section">
-    <div class="notice-card">
-      <!-- お知らせ1 -->
-      <button type="button" class="notice-item">
-        <span class="notice-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <use href="#icon-megaphone"></use>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            年末撮影会の参加者を募集中！
-          </strong>
-
-          <small>12月8日・イベント</small>
-        </span>
-
-        <span>›</span>
-      </button>
-
-      <!-- お知らせ2 -->
-      <button type="button" class="notice-item">
-        <span class="notice-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <use href="#icon-calendar"></use>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            1月の定例ミーティングについて
-          </strong>
-
-          <small>12月5日・コミュニティ</small>
-        </span>
-
-        <span>›</span>
-      </button>
-
-      <!-- お知らせ3 -->
-      <button type="button" class="notice-item">
-        <span class="notice-icon">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <use href="#icon-gift"></use>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            サロン見学ツアーのお知らせ
-          </strong>
-
-          <small>12月3日・イベント</small>
-        </span>
-
-        <span>›</span>
-      </button>
-
-      <!-- お知らせ4 -->
-      <button
-  type="button"
-  class="notice-item notice-detail-button"
-  data-notice-title="ARCH新メンバー募集のお知らせ"
-  data-notice-date="11月28日"
-  data-notice-category="メンバー"
-  data-notice-body="ARCHでは、一緒に活動する美容学生メンバーを募集しています。学校や学年、得意分野は問いません。作品づくりや交流イベントに興味がある方の参加をお待ちしています。"
->
-        <span class="notice-icon">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="9" cy="8" r="3"></circle>
-
-            <path
-              d="M3.5 19c.5-3.3 2.5-5 5.5-5s5 1.7 5.5 5"
-            ></path>
-
-            <path d="M18 7v6"></path>
-            <path d="M15 10h6"></path>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            ARCH新メンバー募集のお知らせ
-          </strong>
-
-          <small>11月28日・メンバー</small>
-        </span>
-
-        <span>›</span>
-      </button>
-
-      <!-- お知らせ5 -->
-      <button
-  type="button"
-  class="notice-item notice-detail-button"
-  data-notice-title="作品投稿のルールを更新しました"
-  data-notice-date="11月25日"
-  data-notice-category="運営"
-  data-notice-body="作品を投稿するときの画像サイズや説明文、モデル掲載許可に関するルールを更新しました。投稿前に内容を確認し、他の人が写っている場合は必ず掲載許可を取ってください。"
->
-        <span class="notice-icon">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="4" y="4" width="16" height="16"></rect>
-            <path d="M8 9h8"></path>
-            <path d="M8 13h8"></path>
-            <path d="M8 17h5"></path>
-          </svg>
-        </span>
-
-        <span class="notice-text">
-          <strong>
-            作品投稿のルールを更新しました
-          </strong>
-
-          <small>11月25日・運営</small>
-        </span>
-
-        <span>›</span>
-      </button>
+    <div class="notice-card" id="notice-list" aria-live="polite">
+      <p class="data-message">お知らせを読み込み中...</p>
     </div>
   </section>
 </main>
@@ -860,7 +412,9 @@
           <p class="pass-card-label">
             DIGITAL MEMBERSHIP CARD
           </p>
-          <h2>ARCH PASS</h2>
+          <h2>
+  ARCH <span class="pass-script">Pass</span>
+</h2>
         </div>
 
         <span class="pass-card-badge">
@@ -904,7 +458,7 @@
           </span>
 
           <strong id="pass-card-member-number">
-            ARCH-0001
+            発行準備中
           </strong>
         </div>
 
@@ -915,22 +469,26 @@
     </div>
   </section>
 
-  <section class="pass-summary-grid">
-    <article class="pass-summary-card">
-      <p>POINT</p>
-      <strong>120</strong>
-    </article>
+ 
+  
+<!-- MY EVENTS 申込イベント一覧 -->
+<section class="my-arch-section">
+  <div class="my-arch-heading">
+    <p class="page-label">APPLICATION STATUS</p>
+    <h2>MY EVENTS</h2>
+    <p>申し込んだイベントの一覧</p>
+  </div>
 
-    <article class="pass-summary-card">
-      <p>EVENTS</p>
-      <strong>8</strong>
-    </article>
+  <div
+    class="my-arch-activity-list"
+    id="my-event-application-list"
+  >
+    <p class="my-arch-empty">
+      申込情報を読み込み中...
+    </p>
+  </div>
+</section>
 
-    <article class="pass-summary-card">
-      <p>STAMP</p>
-      <strong>5</strong>
-    </article>
-  </section>
   <!-- MY ARCH 活動履歴 -->
 <section class="my-arch-section">
 
@@ -943,12 +501,10 @@
   </div>
 
   <div
-    class="my-arch-activity-list"
-    id="my-arch-activity-list"
-  >
-    <p class="my-arch-empty">
-      活動履歴はまだありません。
-    </p>
+  class="my-arch-activity-list"
+  id="my-arch-activity-list"
+>
+    <p class="my-arch-empty">活動履歴を読み込み中...</p>
   </div>
 
 </section>
@@ -1019,7 +575,7 @@
   <!-- メンバー数 -->
   <div class="member-list-heading">
     <h2>ARCHメンバー</h2>
-    <span id="member-count">4人</span>
+    <span id="member-count">—</span>
   </div>
 
  <!-- メンバー一覧 -->
@@ -1076,15 +632,15 @@
   >
 
   <span id="profile-avatar-initial">
-    葵
+    A
   </span>
 </div>
 
 <div class="profile-name-area">
   <div>
-    <h2 id="profile-display-name">鈴木 葵</h2>
+    <h2 id="profile-display-name">プロフィールを読み込み中...</h2>
     <p id="profile-school-grade">
-      山野美容専門学校・2年
+      学校・学年を読み込み中...
     </p>
   </div>
 
@@ -1100,11 +656,7 @@
   自己紹介文はまだ設定されていません。
 </p>
 
-      <div class="profile-tags">
-        <span>メイク</span>
-        <span>作品撮り</span>
-        <span>ディレクション</span>
-      </div>
+      <div class="profile-tags" id="profile-tags" aria-label="プロフィールの興味ジャンル"></div>
 
       <button
   type="button"
@@ -1136,20 +688,20 @@
     <div class="profile-stats">
       <article class="profile-stat-card">
         <span class="profile-stat-icon">📅</span>
-        <strong>8</strong>
-        <p>参加イベント</p>
+        <strong id="profile-events-count">—</strong>
+        <p>参加確定のイベント</p>
       </article>
 
       <article class="profile-stat-card">
         <span class="profile-stat-icon">📷</span>
-        <strong>12</strong>
+        <strong id="profile-portfolios-count">—</strong>
         <p>作品投稿</p>
       </article>
 
       <article class="profile-stat-card">
         <span class="profile-stat-icon">♡</span>
-        <strong>46</strong>
-        <p>つながり</p>
+        <strong id="profile-connections-count">—</strong>
+        <p>この端末のつながり</p>
       </article>
     </div>
   </section>
@@ -1159,9 +711,13 @@
     <div class="section-heading">
       <h2>最近の作品</h2>
 
-      <button type="button" class="text-button">
-        すべて見る ›
-      </button>
+     <button
+  type="button"
+  class="text-button"
+  id="portfolio-view-all-button"
+>
+  すべて見る ›
+</button>
 
     </div>
 
@@ -1201,28 +757,10 @@
     </div>
   </section>
 
-  <!-- 参加予定 -->
+  <!-- 参加予定イベント: 参加確定したイベントを表示 -->
   <section class="profile-section">
-    <div class="section-heading">
-      <h2>参加予定のイベント</h2>
-    </div>
-
-    <article class="profile-event-card">
-      <div class="profile-event-date">
-        <strong>20</strong>
-        <span>12月</span>
-      </div>
-
-      <div class="profile-event-content">
-        <span class="profile-event-label">参加予定</span>
-
-        <h3>作品撮り交流会</h3>
-
-        <p>13:00〜17:00・東京都渋谷区神宮前</p>
-      </div>
-
-      <span class="profile-event-arrow">›</span>
-    </article>
+    <div class="section-heading"><h2>参加予定のイベント</h2></div>
+    <div id="profile-upcoming-events" aria-live="polite"><p class="data-message">申込情報を読み込み中...</p></div>
   </section>
 
   <!-- メニュー -->
@@ -1232,7 +770,16 @@
     </div>
 
     <div class="profile-menu-card">
-      <button type="button" class="profile-menu-item">
+      <button type="button" class="profile-menu-item" id="admin-event-open" hidden>
+        <span class="profile-menu-icon">📅</span>
+        <span class="profile-menu-text"><strong>運営：イベント管理</strong><small>運営者のみ表示</small></span>
+        <span class="profile-menu-arrow">›</span>
+      </button>
+      <button
+        type="button"
+        class="profile-menu-item"
+        id="profile-edit-menu-button"
+      >
         <span class="profile-menu-icon">✎</span>
 
         <span class="profile-menu-text">
@@ -1311,14 +858,14 @@
         <span class="settings-item-text">
           <strong>お知らせ通知</strong>
           <small>
-            ARCHからのお知らせを受け取ります
+            通知機能の提供開始後に適用されます
           </small>
         </span>
 
         <input
           type="checkbox"
           id="notice-notification-toggle"
-          checked
+          
         >
       </label>
 
@@ -1326,14 +873,14 @@
         <span class="settings-item-text">
           <strong>イベント通知</strong>
           <small>
-            新しいイベントや開催前の通知を受け取ります
+            通知機能の提供開始後に適用されます
           </small>
         </span>
 
         <input
           type="checkbox"
           id="event-notification-toggle"
-          checked
+          
         >
       </label>
 
@@ -1341,22 +888,18 @@
         <span class="settings-item-text">
           <strong>メンバー通知</strong>
           <small>
-            メンバーに関する通知を受け取ります
+            通知機能の提供開始後に適用されます
           </small>
         </span>
 
         <input
           type="checkbox"
           id="member-notification-toggle"
-          checked
+          
         >
       </label>
     </div>
   </section>
-</div>
-<!-- 通知設定 -->
-<div id="notification-settings-modal">
-  ...
 </div>
 
 <!-- アプリ設定 -->
@@ -1402,7 +945,7 @@
         <input
           type="checkbox"
           id="profile-public-toggle"
-          checked
+          
         >
       </label>
 
@@ -1417,12 +960,50 @@
   <input
     type="checkbox"
     id="instagram-public-toggle"
-    checked
+    
   >
 </label>
      
     </div>
+    <div class="settings-footer">
+      <button type="button" id="logout-button" class="logout-button">ログアウト</button>
+    </div>
   </section>
+</div>
+
+<!-- 運営イベント管理：Firebase Auth カスタムクレーム admin:true のみ表示 -->
+<div id="admin-event-modal" class="profile-edit-modal" hidden role="dialog" aria-modal="true" aria-labelledby="admin-event-heading">
+  <div id="admin-event-background" class="profile-edit-background"></div>
+  <div class="profile-edit-card admin-event-card">
+    <button type="button" id="admin-event-close" class="profile-edit-close" aria-label="閉じる">×</button>
+    <p class="page-label">ARCH ADMIN</p>
+    <h2 id="admin-event-heading">イベント管理</h2>
+    <p class="data-message">運営権限はFirebase側で付与します。画面の表示制御だけではアクセス制限になりません。</p>
+    <form id="admin-event-form" class="profile-edit-form">
+      <input type="hidden" id="admin-event-id">
+      <label class="profile-edit-field">イベント名<input id="admin-event-title" maxlength="100" required></label>
+      <label class="profile-edit-field">説明<textarea id="admin-event-description" rows="4" maxlength="2000" required></textarea></label>
+      <label class="profile-edit-field">開催日時（日本時間）<input id="admin-event-start" type="datetime-local" required></label>
+      <label class="profile-edit-field">終了日時（日本時間）<input id="admin-event-end" type="datetime-local" required></label>
+      <label class="profile-edit-field">開催場所<input id="admin-event-location" maxlength="150" required></label>
+      <label class="profile-edit-field">定員<input id="admin-event-capacity" type="number" min="1" max="10000" required></label>
+      <label class="profile-edit-field">画像URL（任意・HTTPS）<input id="admin-event-image" type="url" placeholder="https://..."></label>
+      <label class="profile-edit-field">外部申込URL（任意・HTTPS）<input id="admin-event-external-url" type="url" placeholder="https://..."></label>
+      <label class="profile-edit-field">受付状況
+        <select id="admin-event-registration" required>
+          <option value="draft">受付準備中</option>
+          <option value="open">申込受付中</option>
+          <option value="closed">受付終了</option>
+        </select>
+      </label>
+      <label class="admin-publish-check"><input type="checkbox" id="admin-event-published"> 一般会員に公開する</label>
+      <p class="profile-edit-message" id="admin-event-message" role="status" aria-live="polite"></p>
+      <button type="submit" class="main-button" id="admin-event-save">イベントを保存する</button>
+      <button type="button" class="admin-reset-button" id="admin-event-reset">新しいイベントを作成する</button>
+    </form>
+    <h3 class="admin-events-heading">登録済みイベント</h3>
+    <div id="admin-event-list" aria-live="polite"></div>
+  </div>
 </div>
 
 <!-- お知らせ詳細 -->
@@ -1787,7 +1368,6 @@
 </nav>
     </div>
 
-    <script type="module" src="/script.js"></script>
     <!-- プロフィール編集モーダル -->
 <div
   class="profile-edit-modal"
@@ -1917,7 +1497,6 @@
       >
       COLOR
     </label>
-  </section>
     <label>
       <input
         type="checkbox"
@@ -2081,5 +1660,6 @@
   </div>
 </div>
 
+    <script type="module" src="/script.js"></script>
   </body>
 </html>

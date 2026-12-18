@@ -1,0 +1,548 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================
+    // 共通関数
+    // ========================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId;
+    }
+
+    // Firebase Authentication の Custom Claims に
+    // admin: true が設定されている運営者
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.admin == true;
+    }
+
+
+    // ========================================
+    // イベントデータの検証
+    // ========================================
+
+    function validEventData(data) {
+      return data.keys().hasOnly([
+          "title",
+          "description",
+          "location",
+          "capacity",
+          "imageUrl",
+          "externalRegistrationUrl",
+          "startAt",
+          "endAt",
+          "registrationStatus",
+          "isPublished",
+          "applicationCount",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ])
+
+        && data.keys().hasAll([
+          "title",
+          "description",
+          "location",
+          "capacity",
+          "imageUrl",
+          "externalRegistrationUrl",
+          "startAt",
+          "endAt",
+          "registrationStatus",
+          "isPublished",
+          "applicationCount",
+          "updatedAt"
+        ])
+
+        && data.title is string
+        && data.description is string
+        && data.location is string
+
+        && data.capacity is int
+        && data.capacity > 0
+        && data.capacity <= 10000
+
+        && data.applicationCount is int
+        && data.applicationCount >= 0
+        && data.applicationCount <= data.capacity
+
+        && data.imageUrl is string
+        && data.externalRegistrationUrl is string
+
+        && (
+          data.imageUrl == ""
+          || data.imageUrl.matches("^https://.+")
+        )
+
+        && (
+          data.externalRegistrationUrl == ""
+          || data.externalRegistrationUrl.matches("^https://.+")
+        )
+
+        && data.startAt is timestamp
+        && data.endAt is timestamp
+        && data.endAt > data.startAt
+
+        && data.registrationStatus in [
+          "draft",
+          "open",
+          "closed"
+        ]
+
+        && data.isPublished is bool;
+    }
+
+
+    // ========================================
+    // 学生申込時の applicationCount +1 を検証
+    // ========================================
+
+    function validApplicationCountIncrement(eventId) {
+      let applicationPath =
+        /databases/$(database)/documents/users/$(request.auth.uid)/eventApplications/$(eventId);
+
+      return isSignedIn()
+
+        // applicationCount以外のイベント情報は変更不可
+        && request.resource.data
+          .diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            "applicationCount"
+          ])
+
+        && resource.data.applicationCount is int
+        && resource.data.capacity is int
+
+        // 必ず1だけ増加
+        && request.resource.data.applicationCount
+          == resource.data.applicationCount + 1
+
+        // 定員超過禁止
+        && request.resource.data.applicationCount
+          <= resource.data.capacity
+
+        // 公開イベントのみ
+        && resource.data.isPublished == true
+
+        // 受付中のみ
+        && resource.data.registrationStatus == "open"
+
+        // Googleフォーム等の外部申込ではない
+        && resource.data.externalRegistrationUrl == ""
+
+        // 同じトランザクション内で
+        // 本人の申込データも作成されている
+        && existsAfter(applicationPath)
+
+        && getAfter(applicationPath).data.eventId
+          == eventId
+
+        && getAfter(applicationPath).data.status
+          == "pending"
+
+        && getAfter(applicationPath).data.eventTitle
+          == resource.data.title
+
+        && getAfter(applicationPath).data.createdAt
+          == request.time;
+    }
+
+
+    // ========================================
+    // 1. 本人専用プロフィール
+    // ========================================
+
+    match /users/{userId} {
+
+      // 本人または運営のみ閲覧
+      allow read: if isOwner(userId)
+        || isAdmin();
+
+      // 新規登録は本人のみ
+      // 初期roleはmember固定
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.role == "member";
+
+      // 本人のみ編集可能
+      // UID・roleの変更は禁止
+      allow update: if isOwner(userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role;
+
+      // 本人または運営が削除可能
+      allow delete: if isOwner(userId)
+        || isAdmin();
+    }
+
+
+    // ========================================
+    // 2. 公開プロフィール
+    // ========================================
+
+    match /publicProfiles/{userId} {
+
+      // ログイン中の会員は
+      // 公開ONのプロフィールのみ閲覧可能
+      allow read: if isSignedIn()
+        && (
+          resource.data.isProfilePublic == true
+          || isAdmin()
+        );
+
+      // 本人だけ作成・更新
+      allow create, update: if isOwner(userId)
+
+        && request.resource.data.keys().hasOnly([
+          "uid",
+          "name",
+          "school",
+          "grade",
+          "graduationYear",
+          "bio",
+          "tags",
+          "genres",
+          "instagram",
+          "profileImageUrl",
+          "isInstagramPublic",
+          "isProfilePublic",
+          "updatedAt"
+        ])
+
+        && request.resource.data.keys().hasAll([
+          "uid",
+          "name",
+          "school",
+          "grade",
+          "isInstagramPublic",
+          "isProfilePublic",
+          "updatedAt"
+        ])
+
+        && request.resource.data.uid == userId
+
+        && request.resource.data.name is string
+        && request.resource.data.school is string
+        && request.resource.data.grade is string
+
+        && request.resource.data.isInstagramPublic is bool
+
+        // publicProfilesに保存されている時点で
+        // 公開設定はtrue
+        && request.resource.data.isProfilePublic == true
+
+        && request.resource.data.updatedAt == request.time;
+
+      // 非公開化時はドキュメント削除
+      allow delete: if isOwner(userId)
+        || isAdmin();
+    }
+
+
+    // ========================================
+    // 3. MY ARCH 活動履歴
+    // ========================================
+
+    match /users/{userId}/activities/{activityId} {
+
+      // 本人または運営のみ閲覧
+      allow read: if isOwner(userId)
+        || isAdmin();
+
+      // 学生本人による実績作成・変更は禁止
+      // 将来的にQRチェックイン等から運営が登録
+      allow create, update, delete: if isAdmin();
+    }
+
+
+    // ========================================
+    // 3-2. メンバー同士のつながり
+    // ========================================
+
+    match /users/{userId}/connections/{targetUserId} {
+
+      // 本人のみ閲覧（件数表示・状態確認に使う）
+      allow read: if isOwner(userId);
+
+      // 本人が他のメンバーとつながる
+      // 自分自身とはつながれない
+      allow create: if isOwner(userId)
+        && targetUserId != userId
+        && request.resource.data.keys().hasOnly([
+          "targetUserId",
+          "createdAt"
+        ])
+        && request.resource.data.targetUserId == targetUserId
+        && request.resource.data.createdAt == request.time;
+
+      // つながりの解除は本人のみ
+      allow delete: if isOwner(userId);
+    }
+
+
+    // ========================================
+    // 4. イベント申込
+    // ========================================
+
+    match /users/{userId}/eventApplications/{eventId} {
+
+      // 本人または運営のみ閲覧
+      allow read: if isOwner(userId)
+        || isAdmin();
+
+      // ----------------------------------------
+      // 新規申込
+      // ----------------------------------------
+
+      allow create: if isOwner(userId)
+
+        && request.resource.data.keys().hasAll([
+          "eventId",
+          "status",
+          "eventTitle",
+          "createdAt"
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          "eventId",
+          "status",
+          "eventTitle",
+          "createdAt"
+        ])
+
+        && request.resource.data.eventId == eventId
+
+        && request.resource.data.status == "pending"
+
+        && request.resource.data.eventTitle is string
+
+        && request.resource.data.createdAt == request.time
+
+        // 対象イベントが存在する
+        && exists(
+          /databases/$(database)/documents/events/$(eventId)
+        )
+
+        // 公開済み
+        && get(
+          /databases/$(database)/documents/events/$(eventId)
+        ).data.isPublished == true
+
+        // 受付中
+        && get(
+          /databases/$(database)/documents/events/$(eventId)
+        ).data.registrationStatus == "open"
+
+        // 外部申込イベントではない
+        && get(
+          /databases/$(database)/documents/events/$(eventId)
+        ).data.externalRegistrationUrl == ""
+
+        // capacityが正常
+        && get(
+          /databases/$(database)/documents/events/$(eventId)
+        ).data.capacity is int
+
+        // applicationCountが正常
+        && get(
+          /databases/$(database)/documents/events/$(eventId)
+        ).data.applicationCount is int
+
+        // 定員に達していない
+        && get(
+          /databases/$(database)/documents/events/$(eventId)
+        ).data.applicationCount
+          <
+          get(
+            /databases/$(database)/documents/events/$(eventId)
+          ).data.capacity
+
+        // イベント名の改ざん防止
+        && request.resource.data.eventTitle
+          ==
+          get(
+            /databases/$(database)/documents/events/$(eventId)
+          ).data.title;
+
+      // pending → confirmed 等は運営のみ変更可能
+      allow update: if isAdmin();
+
+      // 現在はユーザー側キャンセル機能を未実装
+      // applicationCountとのズレを防ぐため運営のみ削除可能
+      allow delete: if isAdmin();
+    }
+
+
+    // ========================================
+    // 5. イベント
+    // ========================================
+
+    match /events/{eventId} {
+
+      // 一般会員は公開イベントのみ
+      // 運営は非公開イベントも閲覧可能
+      allow read: if isSignedIn()
+        && (
+          resource.data.isPublished == true
+          || isAdmin()
+        );
+
+      // ----------------------------------------
+      // 運営によるイベント作成
+      // ----------------------------------------
+
+      allow create: if isAdmin()
+
+        && validEventData(
+          request.resource.data
+        )
+
+        // 新規イベントは申込0人
+        && request.resource.data.applicationCount == 0
+
+        // 作成者はログイン中のadmin
+        && request.resource.data.createdBy
+          == request.auth.uid
+
+        // serverTimestamp
+        && request.resource.data.createdAt
+          == request.time
+
+        && request.resource.data.updatedAt
+          == request.time;
+
+      // ----------------------------------------
+      // イベント更新
+      // ----------------------------------------
+
+      allow update: if
+
+        // A. 運営による通常編集
+        (
+          isAdmin()
+
+          && validEventData(
+            request.resource.data
+          )
+
+          && request.resource.data.updatedAt
+            == request.time
+        )
+
+        ||
+
+        // B. 学生のイベント申込時のみ
+        // applicationCount +1を許可
+        validApplicationCountIncrement(
+          eventId
+        );
+
+      // イベント削除は運営のみ
+      allow delete: if isAdmin();
+    }
+
+
+    // ========================================
+    // 6. ポートフォリオ
+    // ========================================
+
+    match /portfolios/{portfolioId} {
+
+      // ログイン中の会員は閲覧可能
+      allow read: if isSignedIn();
+
+      // ----------------------------------------
+      // 新規投稿
+      // ----------------------------------------
+
+      allow create: if isSignedIn()
+
+        && request.resource.data.userId
+          == request.auth.uid
+
+        && request.resource.data.keys().hasOnly([
+          "userId",
+          "title",
+          "category",
+          "description",
+          "imageUrl",
+          "storagePath",
+          "createdAt"
+        ])
+
+        && request.resource.data.keys().hasAll([
+          "userId",
+          "title",
+          "category",
+          "description",
+          "imageUrl",
+          "storagePath",
+          "createdAt"
+        ])
+
+        && request.resource.data.title is string
+        && request.resource.data.category is string
+        && request.resource.data.description is string
+        && request.resource.data.imageUrl is string
+        && request.resource.data.storagePath is string
+
+        && request.resource.data.createdAt
+          == request.time;
+
+      // 本人のみ編集可能
+      // userId変更は禁止
+      allow update: if isSignedIn()
+
+        && resource.data.userId
+          == request.auth.uid
+
+        && request.resource.data.userId
+          == request.auth.uid;
+
+      // 本人または運営が削除可能
+      allow delete: if (
+          isSignedIn()
+          && resource.data.userId
+            == request.auth.uid
+        )
+        || isAdmin();
+    }
+
+
+    // ========================================
+    // 7. お知らせ
+    // ========================================
+
+    match /notices/{noticeId} {
+
+      // 一般会員は公開済みのみ
+      // 運営は下書きも閲覧可能
+      allow read: if isSignedIn()
+        && (
+          resource.data.isPublished == true
+          || isAdmin()
+        );
+
+      // 作成・編集・削除は運営のみ
+      allow create, update, delete: if isAdmin();
+    }
+
+
+    // ========================================
+    // 8. その他
+    // ========================================
+
+    // 上記以外のFirestoreアクセスは拒否
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
