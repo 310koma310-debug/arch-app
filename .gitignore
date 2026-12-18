@@ -8,3 +8,5 @@ firebase-debug.log
 # Firebase 管理者用の鍵（set-admin.cjs で使う）は絶対にコミットしない
 serviceAccountKey.json
 *-firebase-adminsdk-*.json
+# エミュレータのログ
+*-debug.log

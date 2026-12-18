@@ -157,6 +157,130 @@ service cloud.firestore {
 
 
     // ========================================
+    // 会員番号（連番）の発行
+    // ========================================
+
+    function memberCounterPath() {
+      return /databases/$(database)/documents/counters/members;
+    }
+
+    function currentMemberCount() {
+      return exists(memberCounterPath())
+        ? get(memberCounterPath()).data.count
+        : 0;
+    }
+
+    // users/{userId} 側：まだ番号がなく、
+    // 同じトランザクションでカウンターを +1 した値と一致する
+    function validMemberNumberIssue() {
+      return resource.data.get("memberNumber", null) == null
+        && request.resource.data.memberNumber is int
+        && request.resource.data.memberNumber
+          == currentMemberCount() + 1
+        && getAfter(memberCounterPath()).data.count
+          == request.resource.data.memberNumber;
+    }
+
+    // counters/members 側：+1 だけ増やし、
+    // 同じトランザクションで本人に同じ番号を付ける
+    function validMemberCounterIncrement() {
+      let userPath =
+        /databases/$(database)/documents/users/$(request.auth.uid);
+
+      return isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          "count",
+          "updatedAt"
+        ])
+        && request.resource.data.count is int
+        && request.resource.data.count
+          == currentMemberCount() + 1
+        && request.resource.data.updatedAt == request.time
+        && get(userPath).data.get("memberNumber", null) == null
+        && getAfter(userPath).data.memberNumber
+          == request.resource.data.count;
+    }
+
+
+    // ========================================
+    // 出欠フォーム・お知らせの検証
+    // ========================================
+
+    function validAttendanceForm(data) {
+      return data.keys().hasOnly([
+          "title",
+          "description",
+          "eventId",
+          "deadline",
+          "allowMaybe",
+          "questionLabel",
+          "status",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ])
+        && data.keys().hasAll([
+          "title",
+          "description",
+          "eventId",
+          "deadline",
+          "allowMaybe",
+          "questionLabel",
+          "status",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ])
+        && data.title is string
+        && data.title.size() > 0
+        && data.title.size() <= 100
+        && data.description is string
+        && data.description.size() <= 2000
+        && data.eventId is string
+        && data.eventId.size() <= 100
+        && data.deadline is timestamp
+        && data.allowMaybe is bool
+        && data.questionLabel is string
+        && data.questionLabel.size() <= 100
+        && data.status in ["draft", "open", "closed"];
+    }
+
+    function validNotice(data) {
+      return data.keys().hasOnly([
+          "title",
+          "category",
+          "body",
+          "isPublished",
+          "publishedAt",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ])
+        && data.keys().hasAll([
+          "title",
+          "category",
+          "body",
+          "isPublished",
+          "publishedAt",
+          "updatedAt"
+        ])
+        && data.title is string
+        && data.title.size() > 0
+        && data.title.size() <= 100
+        && data.category is string
+        && data.category.size() <= 20
+        && data.body is string
+        && data.body.size() <= 5000
+        && data.isPublished is bool
+        && (
+          data.publishedAt == null
+          || data.publishedAt is timestamp
+        )
+        && data.updatedAt == request.time;
+    }
+
+
+    // ========================================
     // 1. 本人専用プロフィール
     // ========================================
 
@@ -168,15 +292,23 @@ service cloud.firestore {
 
       // 新規登録は本人のみ
       // 初期roleはmember固定
+      // 会員番号は登録後に連番で発行する（自分で決めることはできない）
       allow create: if isOwner(userId)
         && request.resource.data.uid == userId
-        && request.resource.data.role == "member";
+        && request.resource.data.role == "member"
+        && !("memberNumber" in request.resource.data);
 
       // 本人のみ編集可能
       // UID・roleの変更は禁止
+      // 会員番号は一度だけ、連番カウンターと同時にしか設定できない
       allow update: if isOwner(userId)
         && request.resource.data.uid == resource.data.uid
-        && request.resource.data.role == resource.data.role;
+        && request.resource.data.role == resource.data.role
+        && (
+          request.resource.data.get("memberNumber", null)
+            == resource.data.get("memberNumber", null)
+          || validMemberNumberIssue()
+        );
 
       // 本人または運営が削除可能
       allow delete: if isOwner(userId)
@@ -258,8 +390,12 @@ service cloud.firestore {
         || isAdmin();
 
       // 学生本人による実績作成・変更は禁止
-      // 将来的にQRチェックイン等から運営が登録
-      allow create, update, delete: if isAdmin();
+      // 運営がイベントの出席を記録したときに作られる
+      allow create, update: if isAdmin();
+
+      // 退会時に本人が消せるよう、削除だけは本人にも許可
+      allow delete: if isOwner(userId)
+        || isAdmin();
     }
 
 
@@ -378,6 +514,12 @@ service cloud.firestore {
       // 現在はユーザー側キャンセル機能を未実装
       // applicationCountとのズレを防ぐため運営のみ削除可能
       allow delete: if isAdmin();
+    }
+
+    // 運営がイベントごとの申込者一覧を見るための
+    // コレクショングループ検索（読み取りのみ）
+    match /{path=**}/eventApplications/{applicationId} {
+      allow read: if isAdmin();
     }
 
 
@@ -531,13 +673,134 @@ service cloud.firestore {
           || isAdmin()
         );
 
-      // 作成・編集・削除は運営のみ
-      allow create, update, delete: if isAdmin();
+      // 作成・編集は運営のみ（項目と型を検証）
+      allow create: if isAdmin()
+        && validNotice(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isAdmin()
+        && validNotice(request.resource.data);
+
+      allow delete: if isAdmin();
     }
 
 
     // ========================================
-    // 8. その他
+    // 8. 出欠フォーム
+    // ========================================
+
+    match /attendanceForms/{formId} {
+
+      // 一般会員は受付中・締切済みのみ（下書きは運営だけ）
+      allow read: if isSignedIn()
+        && (
+          resource.data.status in ["open", "closed"]
+          || isAdmin()
+        );
+
+      allow create: if isAdmin()
+        && validAttendanceForm(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && validAttendanceForm(request.resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+
+      // 回答：1人1件（ドキュメントIDは本人のUID）
+      match /responses/{userId} {
+
+        function attendanceForm() {
+          return get(
+            /databases/$(database)/documents/attendanceForms/$(formId)
+          ).data;
+        }
+
+        function validResponse(data) {
+          return data.keys().hasOnly([
+              "uid",
+              "answer",
+              "comment",
+              "name",
+              "school",
+              "createdAt",
+              "updatedAt"
+            ])
+            && data.keys().hasAll([
+              "uid",
+              "answer",
+              "comment",
+              "name",
+              "school",
+              "createdAt",
+              "updatedAt"
+            ])
+            && data.uid == userId
+            && (
+              data.answer in ["attend", "absent"]
+              || (
+                data.answer == "maybe"
+                && attendanceForm().allowMaybe == true
+              )
+            )
+            && data.comment is string
+            && data.comment.size() <= 500
+            && data.name is string
+            && data.name.size() <= 100
+            && data.school is string
+            && data.school.size() <= 100
+            && data.updatedAt == request.time
+            // 受付中かつ締切前だけ回答・変更できる
+            && attendanceForm().status == "open"
+            && request.time < attendanceForm().deadline;
+        }
+
+        // 本人と運営だけが見られる
+        allow read: if isOwner(userId)
+          || isAdmin();
+
+        allow create: if isOwner(userId)
+          && validResponse(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if isOwner(userId)
+          && validResponse(request.resource.data)
+          && request.resource.data.createdAt
+            == resource.data.createdAt;
+
+        // 退会時の本人削除と、フォーム削除時の運営削除
+        allow delete: if isOwner(userId)
+          || isAdmin();
+      }
+    }
+
+
+    // ========================================
+    // 9. 会員番号カウンター・集計
+    // ========================================
+
+    match /counters/members {
+      allow read: if isSignedIn();
+
+      allow create, update: if validMemberCounterIncrement();
+    }
+
+    // ホームの「運営メンバー数」など。
+    // set-admin.cjs（管理者用スクリプト）か運営が更新する
+    match /stats/{statId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+
+    // ========================================
+    // 10. その他
     // ========================================
 
     // 上記以外のFirestoreアクセスは拒否

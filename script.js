@@ -34,6 +34,40 @@ import {
   getDownloadURL
 } from "firebase/storage";
 
+// 追加機能（出欠フォーム・通知・アカウント・写真の縮小）
+import {
+  loadAttendanceForms,
+  resetAttendance
+} from "./modules/attendance.js";
+
+import {
+  ensureMemberNumber,
+  ensureNotificationDefaults,
+  formatMemberNumber,
+  loadStaffCount,
+  setupAccount
+} from "./modules/account.js";
+
+import {
+  refreshNotifications,
+  resetNotifications,
+  setupNotifications
+} from "./modules/notifications.js";
+
+import { resizeImage } from "./modules/image-resize.js";
+
+setupAccount();
+setupNotifications();
+
+// ホーム画面に追加したときに使う Service Worker（本番だけ）
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch((error) => {
+      console.warn("Service Worker を登録できませんでした:", error);
+    });
+  });
+}
+
 
 // ローカルにロゴ画像が無い場合も、ブランド名は読めるようにする。
 // public/images/arch-logo-new.png が存在する環境では元の画像をそのまま表示。
@@ -1984,6 +2018,10 @@ async function saveNotificationSetting(
     toggle.checked = !newSetting;
   } finally {
     toggle.disabled = false;
+    // 通知ベルの数え方を、新しい設定で数え直す
+    document.dispatchEvent(
+      new CustomEvent("arch:notification-settings-changed")
+    );
   }
 }
 
@@ -2497,20 +2535,36 @@ portfolioUploadForm?.addEventListener(
       return;
     }
 
+    if (portfolioUploadSubmit) {
+      portfolioUploadSubmit.disabled = true;
+      portfolioUploadSubmit.textContent =
+        "画像を準備中...";
+    }
+
+    // スマホの大きな写真は、長い辺2048pxに縮めてから送る
+    const uploadFile = await resizeImage(selectedFile, {
+      maxSize: 2048
+    });
+
     const maxFileSize =
       10 * 1024 * 1024;
 
-    if (selectedFile.size > maxFileSize) {
+    if (uploadFile.size > maxFileSize) {
       if (portfolioUploadMessage) {
         portfolioUploadMessage.textContent =
-          "画像サイズは10MB以下にしてください。";
+          "画像サイズが大きすぎます（10MBまで）。別の画像を選んでください。";
+      }
+
+      if (portfolioUploadSubmit) {
+        portfolioUploadSubmit.disabled = false;
+        portfolioUploadSubmit.textContent =
+          "作品を投稿する";
       }
 
       return;
     }
 
     if (portfolioUploadSubmit) {
-      portfolioUploadSubmit.disabled = true;
       portfolioUploadSubmit.textContent =
         "投稿中...";
     }
@@ -2521,7 +2575,7 @@ portfolioUploadForm?.addEventListener(
 
     try {
       const safeFileName =
-        selectedFile.name.replace(
+        uploadFile.name.replace(
           /[^a-zA-Z0-9._-]/g,
           "_"
         );
@@ -2534,7 +2588,10 @@ portfolioUploadForm?.addEventListener(
 
       await uploadBytes(
         imageStorageRef,
-        selectedFile
+        uploadFile,
+        {
+          contentType: uploadFile.type
+        }
       );
 
       const imageUrl =
@@ -3099,17 +3156,24 @@ if (
   return;
 }
 
+// プロフィール画像は小さく表示するので、長い辺800pxに縮めて送る
+const profileUploadFile = selectedProfileImage
+  ? await resizeImage(selectedProfileImage, {
+      maxSize: 800
+    })
+  : null;
+
 const maxProfileImageSize =
   5 * 1024 * 1024;
 
 if (
-  selectedProfileImage &&
-  selectedProfileImage.size >
+  profileUploadFile &&
+  profileUploadFile.size >
     maxProfileImageSize
 ) {
   if (profileEditMessage) {
     profileEditMessage.textContent =
-      "プロフィール画像は5MB以下にしてください。";
+      "プロフィール画像が大きすぎます（5MBまで）。別の画像を選んでください。";
   }
 
   return;
@@ -3118,9 +3182,9 @@ if (
   let profileImageUrl = null;
   let profileImageStoragePath = null;
 
-  if (selectedProfileImage) {
+  if (profileUploadFile) {
     const safeFileName =
-      selectedProfileImage.name.replace(
+      profileUploadFile.name.replace(
         /[^a-zA-Z0-9._-]/g,
         "_"
       );
@@ -3136,10 +3200,10 @@ if (
 
     await uploadBytes(
       profileImageRef,
-      selectedProfileImage,
+      profileUploadFile,
       {
         contentType:
-          selectedProfileImage.type
+          profileUploadFile.type
       }
     );
 
@@ -3280,7 +3344,25 @@ async function loadUserProfile(user) {
     return;
   }
 
-  const profile = userSnapshot.data();
+  let profile = userSnapshot.data();
+
+  // 通知設定の初期値をそろえる（一度だけ）
+  try {
+    profile = await ensureNotificationDefaults(user, profile);
+  } catch (error) {
+    console.warn("通知設定の初期値を保存できませんでした:", error);
+  }
+
+  // 会員番号がまだなければ、連番で発行する
+  if (!Number.isInteger(profile.memberNumber)) {
+    try {
+      const memberNumber = await ensureMemberNumber(user);
+      if (Number.isInteger(memberNumber)) profile = { ...profile, memberNumber };
+    } catch (error) {
+      console.warn("会員番号を発行できませんでした:", error);
+    }
+  }
+
   // 公開プロフィールを同期
 try {
   await syncPublicProfile(user, profile);
@@ -3392,13 +3474,8 @@ if (passCardGenre) {
 
 // ARCH PASSの会員番号を表示
 if (passCardMemberNumber) {
-  const memberUid =
-    auth.currentUser?.uid || profile.uid || "";
-
   passCardMemberNumber.textContent =
-    memberUid
-      ? `ARCH-${memberUid.slice(0, 10).toUpperCase()}`
-      : "発行準備中";
+    formatMemberNumber(profile.memberNumber);
 }
 
 if (
@@ -3488,20 +3565,37 @@ function jstDateFromLocalInput(value){
 function resetAdminEventForm(){
   adminEventForm?.reset();
   const id=document.getElementById("admin-event-id");if(id)id.value="";
-  if(adminEventMessage)adminEventMessage.textContent="";
+  if(adminEventMessage){adminEventMessage.textContent="";adminEventMessage.classList.remove("arch-message-info");}
+}
+// 運営だけに見せるメニュー
+const adminMenuButtons=()=>["admin-event-open","admin-attendance-open","admin-notice-open"]
+  .map(id=>document.getElementById(id)).filter(Boolean);
+function setAdminMenuVisible(visible){
+  adminMenuButtons().forEach(button=>{button.hidden=!visible;});
 }
 async function configureAdminUI(user){
   isVerifiedAdmin=false;
-  if(adminEventOpen)adminEventOpen.hidden=true;
+  setAdminMenuVisible(false);
   try{
     const claims=await user.getIdTokenResult();
     if(auth.currentUser?.uid!==user.uid)return;
     isVerifiedAdmin=claims.claims.admin===true;
-    if(adminEventOpen)adminEventOpen.hidden=!isVerifiedAdmin;
+    setAdminMenuVisible(isVerifiedAdmin);
     const label=document.getElementById("profile-role");
     if(label&&isVerifiedAdmin)label.textContent="運営メンバー";
   }catch(error){console.warn("運営権限を確認できませんでした:",error);}
 }
+// 運営用の画面は、運営が開いたときだけ読み込む（一般会員の読み込みを軽くする）
+document.getElementById("admin-attendance-open")?.addEventListener("click",async()=>{
+  if(!isVerifiedAdmin)return;
+  const {openAttendanceManager}=await import("./modules/admin-attendance.js");
+  await openAttendanceManager();
+});
+document.getElementById("admin-notice-open")?.addEventListener("click",async()=>{
+  if(!isVerifiedAdmin)return;
+  const {openNoticeManager}=await import("./modules/admin-tools.js");
+  await openNoticeManager();
+});
 async function loadAdminEvents(){
   if(!isVerifiedAdmin||!adminEventList)return;
   setDataMessage(adminEventList,"イベントを読み込み中...");
@@ -3525,7 +3619,15 @@ async function loadAdminEvents(){
         if(adminEventMessage)adminEventMessage.textContent="編集中："+(item.title||item.id);
         adminEventForm.scrollIntoView({behavior:"smooth",block:"start"});
       });
-      row.append(label,edit);adminEventList.append(row);
+      // 申込者の確認・確定・出席の記録
+      const applicants=document.createElement("button");applicants.type="button";applicants.textContent="申込者";
+      applicants.addEventListener("click",async()=>{
+        const {openApplicants}=await import("./modules/admin-tools.js");
+        await openApplicants(item.id);
+      });
+      const actions=document.createElement("span");actions.className="admin-row-actions";
+      actions.append(applicants,edit);
+      row.append(label,actions);adminEventList.append(row);
     }
   }catch(error){console.error("運営イベント取得エラー:",error);setDataMessage(adminEventList,"一覧を取得できませんでした。Firestoreルールを確認してください。");}
 }
@@ -3547,6 +3649,7 @@ adminEventForm?.addEventListener("submit",async event=>{
   event.preventDefault();
   const user=auth.currentUser;
   if(!user||!isVerifiedAdmin) return;
+  adminEventMessage?.classList.remove("arch-message-info");
   const get=id=>document.getElementById(id)?.value?.trim()||"";
   const id=get("admin-event-id");
   const title=get("admin-event-title"),description=get("admin-event-description"),location=get("admin-event-location");
@@ -3614,15 +3717,45 @@ if (validationError) {
     updatedAt:serverTimestamp()
   };
   if(adminEventSave)adminEventSave.disabled=true;
-  if(adminEventMessage)adminEventMessage.textContent="保存中...";
+  if(adminEventMessage){adminEventMessage.textContent="保存中...";adminEventMessage.classList.add("arch-message-info");}
   try{
     if(id)await updateDoc(doc(db,"events",id),record);
     else await addDoc(collection(db,"events"),{...record,applicationCount:0,createdBy:user.uid,createdAt:serverTimestamp()});
-    if(adminEventMessage)adminEventMessage.textContent="保存しました。";
     resetAdminEventForm();
+    if(adminEventMessage){adminEventMessage.textContent="保存しました。";adminEventMessage.classList.add("arch-message-info");}
     await Promise.allSettled([loadAdminEvents(),loadEvents()]);
-  }catch(error){console.error("イベント保存失敗:",error);if(adminEventMessage)adminEventMessage.textContent="保存できませんでした。権限とFirestoreルールを確認してください。";}
+  }catch(error){console.error("イベント保存失敗:",error);adminEventMessage?.classList.remove("arch-message-info");if(adminEventMessage)adminEventMessage.textContent="保存できませんでした。権限とFirestoreルールを確認してください。";}
   finally{if(adminEventSave)adminEventSave.disabled=false;}
+});
+
+// 運営画面などでデータが変わったら、会員側の表示も読み直す
+document.addEventListener("arch:notices-changed",()=>{loadNotices();});
+document.addEventListener("arch:events-changed",()=>{
+  loadEvents();
+  if(auth.currentUser)loadMyEventApplications(auth.currentUser);
+});
+document.addEventListener("arch:attendance-changed",()=>{loadAttendanceForms();});
+
+// 通知ベルから開く
+function showPage(pageId){
+  const target=document.getElementById(pageId);
+  if(!target)return;
+  pages.forEach(page=>page.classList.toggle("active-page",page===target));
+  navigationItems.forEach(item=>item.classList.toggle("active",item.dataset.page===pageId));
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+document.addEventListener("arch:open-item",async event=>{
+  const {kind,id}=event.detail||{};
+  if(kind==="notice"){
+    showPage("notices-page");
+    if(!noticeCache.has(id))await loadNotices();
+    if(noticeCache.has(id))openNoticeModal({dataset:{noticeId:id}});
+  }else if(kind==="event"){
+    showPage("events-page");
+    openEventModal(id);
+  }else if(kind==="member"){
+    showPage("members-page");
+  }
 });
 
 onAuthStateChanged(auth, async user=>{
@@ -3630,8 +3763,10 @@ onAuthStateChanged(auth, async user=>{
     eventCache.clear();noticeCache.clear();
     const connectionCount=document.getElementById("profile-connections-count");
     if(connectionCount)connectionCount.textContent="0";
-    const adminOpen=document.getElementById("admin-event-open");
-    if(adminOpen)adminOpen.hidden=true;
+    isVerifiedAdmin=false;
+    setAdminMenuVisible(false);
+    resetAttendance();
+    resetNotifications();
     showAuthScreen();
     return;
   }
@@ -3639,7 +3774,10 @@ onAuthStateChanged(auth, async user=>{
   await Promise.allSettled([
     loadUserProfile(user),loadMembers(),loadUserPortfolios(user),
     loadMyArchActivities(user),loadMyEventApplications(user),loadEvents(),loadNotices(),
-    loadConnectionCount(user)
+    loadConnectionCount(user),loadAttendanceForms(user),loadStaffCount()
   ]);
-  if(auth.currentUser?.uid===user.uid) await configureAdminUI(user);
+  if(auth.currentUser?.uid!==user.uid)return;
+  await configureAdminUI(user);
+  // 出欠フォームの読み込み後に、通知の数を数える
+  await refreshNotifications(user);
 });

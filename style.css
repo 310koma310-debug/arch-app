@@ -3810,3 +3810,328 @@ body.modal-open { overflow: hidden; }
   margin: 8px auto 28px;
   font-size: 36px;
 }
+/* ========================================
+   追加機能：共通の小窓・運営画面
+   ======================================== */
+
+.arch-sheet-card {
+  padding-bottom: 32px;
+}
+
+.arch-sheet-wide {
+  max-width: 560px;
+}
+
+.arch-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.arch-field-hint {
+  color: #5f615e;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.profile-edit-message.arch-message-info {
+  color: #2f3a2f;
+  background-color: rgba(92, 130, 92, 0.14);
+}
+
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.admin-row-actions button {
+  padding: 8px 11px;
+  background: #ffffff;
+  border: 1px solid #d3d3d3;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-row-actions button:disabled,
+.admin-reset-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.admin-danger-button {
+  color: #8a2c2c;
+}
+
+.admin-form-row small,
+.applicant-list small {
+  color: #5f615e;
+  line-height: 1.5;
+}
+
+/* ========================================
+   出欠フォーム
+   ======================================== */
+
+.attendance-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.attendance-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 15px 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.attendance-card-pending {
+  border-color: rgba(43, 45, 44, 0.45);
+}
+
+.attendance-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.attendance-card-text strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.attendance-card-text small {
+  color: var(--subtext);
+  font-size: 12px;
+}
+
+.attendance-status {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 999px;
+  color: #f2f2ee;
+  background: #2b2d2c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.attendance-status-done {
+  color: #2b2d2c;
+  background: rgba(43, 45, 44, 0.1);
+}
+
+.attendance-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.45);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.attendance-description {
+  white-space: pre-wrap;
+}
+
+.attendance-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.attendance-choices legend {
+  margin-bottom: 8px;
+  color: #494b48;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.attendance-choice {
+  position: relative;
+  flex: 1 1 80px;
+}
+
+.attendance-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.attendance-choice span {
+  display: block;
+  padding: 13px 10px;
+  border: 1px solid rgba(39, 40, 39, 0.25);
+  border-radius: 13px;
+  background: rgba(238, 238, 233, 0.85);
+  text-align: center;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.attendance-choice input:checked + span {
+  color: #f2f2ee;
+  background: #2b2d2c;
+  border-color: #2b2d2c;
+}
+
+.attendance-choice input:focus-visible + span {
+  outline: 3px solid rgba(63, 66, 63, 0.35);
+  outline-offset: 2px;
+}
+
+.attendance-choice input:disabled + span {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.attendance-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 8px;
+}
+
+.attendance-summary-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.attendance-summary-cell strong {
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.attendance-summary-cell span {
+  color: #5f615e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.attendance-name-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.attendance-comment {
+  margin-top: 2px;
+  color: #4b4d4b;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ========================================
+   通知ベル
+   ======================================== */
+
+.logo-area {
+  position: relative;
+}
+
+.notification-bell {
+  position: absolute;
+  top: 14px;
+  right: 4px;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--text);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+
+.notification-bell svg {
+  width: 22px;
+  height: 22px;
+}
+
+.notification-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: #a33b3b;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.notification-badge[hidden] {
+  display: none;
+}
+
+.notification-list .notice-item {
+  width: 100%;
+}
+
+.notification-item-sticky strong::after {
+  content: " ・回答待ち";
+  color: #a33b3b;
+  font-size: 11px;
+}
+
+/* ========================================
+   ログイン画面・アカウント
+   ======================================== */
+
+.password-reset-button {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.account-delete-button {
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: none;
+  background: transparent;
+  color: #8a2c2c;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.main-button.danger-button {
+  background: #7d2a2a;
+}

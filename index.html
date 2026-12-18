@@ -10,6 +10,18 @@
 
     <title>ARCH BSS COMMUNITY</title>
 
+    <meta name="description" content="美容学生コミュニティ ARCH の会員アプリ" />
+    <meta name="theme-color" content="#d2d2cd" />
+
+    <!-- ホーム画面に追加（PWA） -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="ARCH" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+
     <link rel="stylesheet" href="style.css" />
   <link
   href="https://fonts.googleapis.com/css2?family=Allura&display=swap"
@@ -119,6 +131,14 @@
       >
         アカウントをお持ちでない方はこちら
       </button>
+
+      <button
+        type="button"
+        class="auth-switch-button password-reset-button"
+        id="password-reset-button"
+      >
+        パスワードを忘れた方はこちら
+      </button>
     </div>
   </section>
 
@@ -203,6 +223,28 @@
       alt="ARCH BSS COMMUNITY"
       class="arch-logo"
     />
+
+    <!-- 通知ベル -->
+    <button
+      type="button"
+      class="notification-bell"
+      id="notification-bell"
+      aria-label="通知"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+        <path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"></path>
+      </svg>
+      <span class="notification-badge" id="notification-badge" hidden>0</span>
+    </button>
   </header>
 
   <!-- あいさつ -->
@@ -239,6 +281,19 @@
       <button type="button" class="text-button page-link" data-target-page="events-page">すべて見る ›</button>
     </div>
     <div id="home-next-event" aria-live="polite"><p class="data-message">イベントを読み込み中...</p></div>
+  </section>
+
+  <!-- 出欠フォーム: 運営が作成した受付中・最近締め切ったもの -->
+  <section
+    class="section"
+    id="home-attendance-section"
+    aria-labelledby="home-attendance-heading"
+    hidden
+  >
+    <div class="section-heading">
+      <h2 id="home-attendance-heading">出欠の回答</h2>
+    </div>
+    <div class="attendance-list" id="home-attendance-list" aria-live="polite"></div>
   </section>
 
   <!-- お知らせ -->
@@ -307,8 +362,8 @@
           </svg>
         </span>
 
-        <strong>—</strong>
-        <p>運営メンバー（集計準備中）</p>
+        <strong id="home-staff-count">—</strong>
+        <p>運営メンバー</p>
       </article>
     </div>
   </section>
@@ -772,7 +827,17 @@
     <div class="profile-menu-card">
       <button type="button" class="profile-menu-item" id="admin-event-open" hidden>
         <span class="profile-menu-icon">📅</span>
-        <span class="profile-menu-text"><strong>運営：イベント管理</strong><small>運営者のみ表示</small></span>
+        <span class="profile-menu-text"><strong>運営：イベント管理</strong><small>イベントの作成・申込者の確認・出席の記録</small></span>
+        <span class="profile-menu-arrow">›</span>
+      </button>
+      <button type="button" class="profile-menu-item" id="admin-attendance-open" hidden>
+        <span class="profile-menu-icon">✓</span>
+        <span class="profile-menu-text"><strong>運営：出欠フォーム</strong><small>出欠確認の作成・集計・CSV出力</small></span>
+        <span class="profile-menu-arrow">›</span>
+      </button>
+      <button type="button" class="profile-menu-item" id="admin-notice-open" hidden>
+        <span class="profile-menu-icon">✦</span>
+        <span class="profile-menu-text"><strong>運営：お知らせ管理</strong><small>お知らせの作成・公開・削除</small></span>
         <span class="profile-menu-arrow">›</span>
       </button>
       <button
@@ -858,7 +923,7 @@
         <span class="settings-item-text">
           <strong>お知らせ通知</strong>
           <small>
-            通知機能の提供開始後に適用されます
+            新しいお知らせをベルに表示します
           </small>
         </span>
 
@@ -873,7 +938,7 @@
         <span class="settings-item-text">
           <strong>イベント通知</strong>
           <small>
-            通知機能の提供開始後に適用されます
+            新しいイベント・申込結果・出欠の回答依頼
           </small>
         </span>
 
@@ -888,7 +953,7 @@
         <span class="settings-item-text">
           <strong>メンバー通知</strong>
           <small>
-            通知機能の提供開始後に適用されます
+            新しく参加したメンバーをベルに表示します
           </small>
         </span>
 
@@ -967,6 +1032,7 @@
     </div>
     <div class="settings-footer">
       <button type="button" id="logout-button" class="logout-button">ログアウト</button>
+      <button type="button" id="account-delete-button" class="account-delete-button">退会する</button>
     </div>
   </section>
 </div>
